@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [writsql 0.1.0, otelwrit 0.1.0, writpass 0.1.0] - 2026-12-18
+
+Released as `writsql/v0.1.0`, `otelwrit/v0.1.0`, `writpass/v0.1.0`.
+
 ### Changed
 
 - `writsql`, `otelwrit`, `writpass`: first releases, requiring writ v0.1.0 and the current Luminyra libraries instead of the repository's root module through a local replace.
