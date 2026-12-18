@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
+Released as `v0.1.0`.
+
 ### Added
 
 - `Handler`, with the aliases `Command` and `Query`, and `Func`: use cases as typed handlers.
