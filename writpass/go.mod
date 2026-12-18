@@ -2,11 +2,9 @@ module github.com/luminyra/writ/writpass
 
 go 1.27
 
-replace github.com/luminyra/writ => ../
-
 require (
-	github.com/luminyra/seal v0.8.0
-	github.com/luminyra/writ v0.0.0-00010101000000-000000000000
+	github.com/luminyra/seal v0.9.0
+	github.com/luminyra/writ v0.1.0
 )
 
 require (
