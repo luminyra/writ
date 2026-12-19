@@ -1,3 +1,5 @@
+<img align="right" src="https://images.luminyra.dev/luminyra/github/writ/logo-v5.webp" alt="A brown quill and a scroll with a coral wax seal." width="96" height="96">
+
 # writ
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/luminyra/writ.svg)](https://pkg.go.dev/github.com/luminyra/writ)
@@ -29,6 +31,8 @@ include the caller's own write.
   lets a query read its own write.
 - **Small dependencies.** The root module needs the standard library and
   errs. SQL, OpenTelemetry and identity live in their own modules.
+
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/writ/cover.webp" alt="A blue quill signs a scroll with a red wax seal." width="640"></p>
 
 ## Contents
 
@@ -188,6 +192,8 @@ app.Add(srv.Serve("outbox", box.Relay(broker, outbox.RelayConfig{})))
 A transport calls `placeOrder.Handle(ctx, cmd)`. The [runnable
 examples](example_test.go) use the in-memory repository of `writtest`, and
 the [writsql example](writsql/example_test.go) runs on SQLite.
+
+<p align="center"><a href="https://images.luminyra.dev/luminyra/github/writ/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/writ/demo.webp" alt="PlaceOrder saves the order and its outbox message in one transaction. The relay delivers the event to a projection that updates the read model." width="960"></a></p>
 
 ## Common tasks
 
