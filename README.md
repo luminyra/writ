@@ -169,7 +169,7 @@ Wire the use case once, at startup:
 db, err := cask.Open("pgx", cfg.Database, cask.Config{Dialect: cask.Postgres})
 box, err := outbox.New(db.Pool(), outbox.Config{Dialect: outbox.Postgres})
 
-commit := writsql.Commit(db, box, func(e writ.Event) ([]dove.Message, error) {
+commit := writsql.Commit(db, box, func(ctx context.Context, e writ.Event) ([]dove.Message, error) {
 	switch e := e.(type) {
 	case *domain.OrderPlaced:
 		body, err := json.Marshal(e)
@@ -255,6 +255,11 @@ once other teams consume it. When the messages leave the service with a
 header contract of their own, pass `writsql.WithoutHeaders()`; projections
 need the headers, so keep them on an outbox that projections read.
 
+The mapper gets the command's context. It runs in the transaction, so it
+can read there through `db.Conn(ctx)`, and the context carries the trace,
+for a mapper that injects it into the headers. It runs again when the
+transaction is retried, so it must not write.
+
 ### Write events to more than one place
 
 `writsql.Commit(db, box, m)` is `writsql.CommitTo(db, writsql.Outbox(db,
@@ -269,6 +274,10 @@ commit := writsql.CommitTo(db,
 	audit.Sink,                                                         // an audit row per event
 )
 ```
+
+`CommitTo` takes any `writ.Transactor`, not only a `*cask.DB`, so unit
+tests can run commands with their own sinks over a fake store. `Outbox`
+needs the `*cask.DB`.
 
 `writ.Collecting(ctx)` reports whether a context collects events, for a
 repository or a test that wants to catch a save outside such a layer,
@@ -403,7 +412,7 @@ consumer lag of a healthy system, not an outage.
 | Use cases | `Handler`, `Command`, `Query`, `Func`, `NewCommand`, `NewQuery`, `Info`, `Kind` |
 | Layers | `Layer`, `Middleware`, `Call`, `Decorator` |
 | Built-in middleware | `Validate`, `Transaction`, `Transactor`, `Log`, `LogOption`, `RefusedWhen`, `After`, `Authenticate`, `Authorize` |
-| Aggregates and events | `Root`, `NewRoot`, `LoadRoot`, `Aggregate`, `Event`, `EventMeta`, `Track`, `Raise`, `Collector`, `Collect`, `Collecting` |
+| Aggregates and events | `Root`, `NewRoot`, `LoadRoot`, `Aggregate`, `Event`, `EventMeta`, `Track`, `Raise`, `Collector`, `Collect`, `Collecting`, `IDOf`, `VersionOf` |
 | Caller | `Principal`, `WithPrincipal`, `PrincipalFrom`, `writpass.Principal`, `writpass.FromIdentity` |
 | Errors | `ErrNotFound`, `ErrConflict`, `ErrUnauthenticated`, `ErrForbidden`, `NotFound`, `Conflict`, `KindKey`, `IDKey`, `VersionKey` |
 | Outbox | `writsql.Commit`, `writsql.CommitTo`, `writsql.Sink`, `writsql.Outbox`, `writsql.Option`, `writsql.WithoutHeaders`, `writsql.Mapper`, `HeaderEvent`, `HeaderAggregate`, `HeaderVersion` |

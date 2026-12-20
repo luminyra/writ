@@ -67,16 +67,17 @@ func (r *Repo[T, P]) Load(_ context.Context, id string) (P, error) {
 func (r *Repo[T, P]) Save(ctx context.Context, a P) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	stored, exists := r.stored[a.ID()]
-	if exists && P(&stored).Version() != a.Version() || !exists && a.Version() != 0 {
-		return writ.Conflict(r.kind, a.ID(), a.Version())
+	id, version := writ.IDOf(a), writ.VersionOf(a)
+	stored, exists := r.stored[id]
+	if exists && writ.VersionOf(P(&stored)) != version || !exists && version != 0 {
+		return writ.Conflict(r.kind, id, version)
 	}
 	var c writ.Collector
 	writ.Track(writ.Collect(ctx, &c), a)
 	events := c.Take()
 	writ.Raise(ctx, events...)
 	r.events = append(r.events, events...)
-	r.stored[a.ID()] = *a
+	r.stored[id] = *a
 	return nil
 }
 
@@ -85,7 +86,7 @@ func (r *Repo[T, P]) Save(ctx context.Context, a P) error {
 func (r *Repo[T, P]) Put(a P) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stored[a.ID()] = *a
+	r.stored[writ.IDOf(a)] = *a
 }
 
 // Len returns the number of stored aggregates.

@@ -272,6 +272,32 @@ func TestCollecting(t *testing.T) {
 	}
 }
 
+// Ticket declares its own ID, of another type, which shadows Root's.
+type Ticket struct {
+	writ.Root
+	ID [2]byte
+}
+
+func TestAggregateWithItsOwnID(t *testing.T) {
+	repo := writtest.NewRepo[Ticket]("ticket")
+	tk := &Ticket{Root: writ.NewRoot("t-1"), ID: [2]byte{1, 2}}
+	tk.Record(&writ.EventMeta{Name: "ticket.opened"})
+	var c writ.Collector
+	if err := repo.Save(writ.Collect(t.Context(), &c), tk); err != nil {
+		t.Fatal(err)
+	}
+	if writ.IDOf(tk) != "t-1" || writ.VersionOf(tk) != 1 || tk.Root.ID() != "t-1" {
+		t.Errorf("root: %q %d", writ.IDOf(tk), writ.VersionOf(tk))
+	}
+	got, err := repo.Load(t.Context(), "t-1")
+	if err != nil || got.ID != [2]byte{1, 2} {
+		t.Fatal(got, err)
+	}
+	if events := c.Take(); len(events) != 1 || events[0].AggregateID() != "t-1" {
+		t.Errorf("events: %v", events)
+	}
+}
+
 type http500 struct{}
 
 func (http500) Error() string   { return "internal" }

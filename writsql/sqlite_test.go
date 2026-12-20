@@ -39,6 +39,59 @@ func TestCommitPanics(t *testing.T) {
 	writsql.Commit(e.db, e.box, nil)
 }
 
+// fakeTx is a Transactor without a database, as in unit tests.
+type fakeTx struct{ commits, rollbacks int }
+
+func (f *fakeTx) Tx(ctx context.Context, fn func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		f.rollbacks++
+		return err
+	}
+	f.commits++
+	return nil
+}
+
+func TestCommitToAnyTransactor(t *testing.T) {
+	var tx fakeTx
+	var got []string
+	sink := func(_ context.Context, events []writ.Event) error {
+		for _, e := range events {
+			got = append(got, e.EventName())
+		}
+		return nil
+	}
+	cmd := writ.NewCommand("tickets.Open", writ.Func[string, struct{}](func(ctx context.Context, name string) (struct{}, error) {
+		if name == "" {
+			return struct{}{}, errors.New("no name")
+		}
+		writ.Raise(ctx, &writ.EventMeta{Name: "ticket.opened", Aggregate: name})
+		return struct{}{}, nil
+	}), writsql.CommitTo(&tx, sink))
+	if _, err := cmd.Handle(t.Context(), "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cmd.Handle(t.Context(), ""); err == nil {
+		t.Fatal("no error")
+	}
+	if tx.commits != 1 || tx.rollbacks != 1 || len(got) != 1 || got[0] != "ticket.opened" {
+		t.Errorf("commits %d, rollbacks %d, events %v", tx.commits, tx.rollbacks, got)
+	}
+	for name, f := range map[string]func(){
+		"nil transactor": func() { writsql.CommitTo(nil, sink) },
+		"no sink":        func() { writsql.CommitTo(&tx) },
+		"nil sink":       func() { writsql.CommitTo(&tx, nil) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			f()
+		}()
+	}
+}
+
 func TestProjectionConfig(t *testing.T) {
 	e := openSQLite(t)
 	apply := func(context.Context, dove.Message) error { return nil }

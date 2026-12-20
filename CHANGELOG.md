@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0, writsql 0.3.0] - 2026-12-20
+
+Released as `v0.3.0` and `writsql/v0.3.0`.
+
+### Changed
+
+- **Breaking:** `Aggregate` no longer requires `ID() string` and `Version() int64`, only an embedded `Root`. An aggregate can declare an ID of its own, such as a `uuid.UUID` field or method. `IDOf` and `VersionOf` read the Root's ID and version whatever the aggregate declares; `writtest.Repo` uses them.
+- **Breaking,** `writsql`: `Mapper` takes the command's context, which carries its transaction and trace: `func(ctx context.Context, e writ.Event) ([]dove.Message, error)`.
+- `writsql`: `CommitTo` takes any `writ.Transactor` instead of only `*cask.DB`, so commands with sinks of their own run over fake stores in unit tests. `Outbox` and `Commit` still take a `*cask.DB`.
+
+### Added
+
+- `IDOf` and `VersionOf`.
+
 ## [0.2.0, writsql 0.2.0] - 2026-12-20
 
 Released as `v0.2.0` and `writsql/v0.2.0`.

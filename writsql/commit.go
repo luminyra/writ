@@ -27,14 +27,17 @@ const (
 
 // Mapper turns a domain event into the integration messages that other
 // services, and projections, receive. It returns no message for an event
-// that stays internal. It runs inside the command's transaction, and again
-// if the transaction is retried, so it must have no side effects.
+// that stays internal. It runs inside the command's transaction, which
+// ctx carries, so it can read in it through cask's db.Conn(ctx); ctx also
+// carries the command's trace, for a mapper that injects it into the
+// headers. It runs again if the transaction is retried, so it must not
+// write.
 //
 // [Outbox] fills in what the messages leave empty: the key, which keeps
 // one aggregate's messages in order, is the aggregate ID, the time is the
 // event's, and, unless [WithoutHeaders] is given, the writ-* headers name
 // the event, the aggregate and its version.
-type Mapper func(writ.Event) ([]dove.Message, error)
+type Mapper func(ctx context.Context, e writ.Event) ([]dove.Message, error)
 
 // Commit runs each call of a command in a transaction of db, and stages
 // the integration messages of the domain events that the command's
@@ -63,15 +66,18 @@ func Commit(db *cask.DB, box *outbox.Outbox, m Mapper, opts ...Option) writ.Midd
 // webhooks or a second outbox.
 type Sink func(ctx context.Context, events []writ.Event) error
 
-// CommitTo runs each call of a command in a transaction of db and, when
+// CommitTo runs each call of a command in a transaction of tx and, when
 // the command succeeds, hands the events its aggregates recorded to each
 // sink in turn, in the same transaction. Sinks run even when there are no
 // events, so one can also write a row per command; one that only cares
 // about events returns early. A call whose context already carries a
-// transaction of db joins it.
-func CommitTo(db *cask.DB, sinks ...Sink) writ.Middleware {
-	if db == nil || len(sinks) == 0 {
-		panic("writsql: CommitTo needs a database and a sink")
+// transaction of tx joins it.
+//
+// tx is usually a *cask.DB, which [Outbox] needs too. Any [writ.Transactor]
+// will do for sinks of your own, such as a fake store's in unit tests.
+func CommitTo(tx writ.Transactor, sinks ...Sink) writ.Middleware {
+	if tx == nil || len(sinks) == 0 {
+		panic("writsql: CommitTo needs a transactor and a sink")
 	}
 	for _, s := range sinks {
 		if s == nil {
@@ -79,7 +85,7 @@ func CommitTo(db *cask.DB, sinks ...Sink) writ.Middleware {
 		}
 	}
 	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
-		return db.Tx(ctx, func(ctx context.Context) error {
+		return tx.Tx(ctx, func(ctx context.Context) error {
 			var c writ.Collector
 			if err := next(writ.Collect(ctx, &c)); err != nil {
 				return err
@@ -126,7 +132,7 @@ func Outbox(db *cask.DB, box *outbox.Outbox, m Mapper, opts ...Option) Sink {
 	}
 	publisher := box.TxPublisher(db.TxOf)
 	return func(ctx context.Context, events []writ.Event) error {
-		msgs, err := messages(m, events, cfg.headers)
+		msgs, err := messages(ctx, m, events, cfg.headers)
 		if err != nil || len(msgs) == 0 {
 			return err
 		}
@@ -139,10 +145,10 @@ func Outbox(db *cask.DB, box *outbox.Outbox, m Mapper, opts ...Option) Sink {
 }
 
 // messages maps events and fills in the defaults of each message.
-func messages(m Mapper, events []writ.Event, withHeaders bool) ([]dove.Message, error) {
+func messages(ctx context.Context, m Mapper, events []writ.Event, withHeaders bool) ([]dove.Message, error) {
 	var out []dove.Message
 	for _, e := range events {
-		msgs, err := m(e)
+		msgs, err := m(ctx, e)
 		if err != nil {
 			return nil, err
 		}

@@ -61,16 +61,22 @@ func (m EventMeta) OccurredAt() time.Time { return m.At }
 // meta returns the EventMeta itself, through the struct that embeds it.
 func (m *EventMeta) meta() *EventMeta { return m }
 
-// Aggregate is a type that embeds a [Root], which is the only way to
-// implement it. Repositories and [Track] accept it.
+// Aggregate is a pointer to a type that embeds a [Root], which is the
+// only way to implement it. Repositories and [Track] accept it. It asks
+// for no other method, so an aggregate may have an ID method or field of
+// its own, such as one of type uuid.UUID; [IDOf] and [VersionOf] read the
+// Root's whatever the aggregate declares.
 type Aggregate interface {
-	// ID returns the aggregate's ID.
-	ID() string
-	// Version returns the version the aggregate was loaded or last saved
-	// at, zero for a new one.
-	Version() int64
 	root() *Root
 }
+
+// IDOf returns the ID in a's [Root], the one its events carry, even when
+// a declares an ID of its own that shadows [Root.ID].
+func IDOf(a Aggregate) string { return a.root().id }
+
+// VersionOf returns the version in a's [Root], even when a declares a
+// Version of its own that shadows [Root.Version].
+func VersionOf(a Aggregate) int64 { return a.root().version }
 
 // Root is the base of an aggregate: its ID, its version for optimistic
 // concurrency, and the domain events it recorded since it was last saved.
@@ -91,9 +97,10 @@ type Aggregate interface {
 // Root is not safe for concurrent use; an aggregate belongs to one command
 // at a time.
 //
-// Root's ID and Version methods are promoted to the aggregate, so the
-// aggregate must not declare a field or method of the same name, which
-// would shadow them: keep the ID in the Root, not in an ID field. The
+// Root's ID, Version and Next methods are promoted to the aggregate. An
+// aggregate may declare its own ID, such as a uuid.UUID field or method,
+// which shadows Root's: keep the same ID in the Root, as a string
+// (NewRoot(id.String())), and read it with [IDOf], or o.Root.ID(). The
 // methods have pointer receivers, like the [Aggregate] interface, so call
 // them on a *T.
 type Root struct {

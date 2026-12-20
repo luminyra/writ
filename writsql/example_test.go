@@ -62,7 +62,7 @@ func Example() {
 	box, _ := outbox.New(pool, outbox.Config{Dialect: outbox.SQLite})
 
 	// The domain event becomes an integration message.
-	toMessages := func(e writ.Event) ([]dove.Message, error) {
+	toMessages := func(_ context.Context, e writ.Event) ([]dove.Message, error) {
 		body, err := json.Marshal(e)
 		return []dove.Message{{Topic: "desk.tickets", Payload: body}}, err
 	}

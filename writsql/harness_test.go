@@ -120,7 +120,7 @@ func (r orders) Save(ctx context.Context, o *Order) error {
 
 // mapper publishes every status change on the orders topic, except the
 // internal "noted" status.
-func mapper(e writ.Event) ([]dove.Message, error) {
+func mapper(_ context.Context, e writ.Event) ([]dove.Message, error) {
 	sc, ok := e.(*StatusChanged)
 	if !ok || sc.Status == "noted" {
 		return nil, nil
@@ -298,6 +298,23 @@ func suite(t *testing.T, open func(t *testing.T) env) {
 		}
 	})
 
+	t.Run("MapperReadsInTheTransaction", func(t *testing.T) {
+		e := open(t)
+		var status string
+		reading := func(ctx context.Context, ev writ.Event) ([]dove.Message, error) {
+			// The order is not committed yet: only the command's
+			// transaction, which ctx carries, sees it.
+			err := e.db.Conn(ctx).QueryRowContext(ctx, e.q("SELECT status FROM orders WHERE id = ?"), ev.AggregateID()).Scan(&status)
+			return nil, err
+		}
+		if _, err := command(e, reading).Handle(t.Context(), setStatus{"o-1", "placed"}); err != nil {
+			t.Fatal(err)
+		}
+		if status != "placed" {
+			t.Errorf("mapper read %q", status)
+		}
+	})
+
 	t.Run("RelayAfterRestart", func(t *testing.T) {
 		// The program "crashes" after the commit: nothing publishes, and a
 		// relay started later finds the message in the table.
@@ -366,11 +383,11 @@ func suite(t *testing.T, open func(t *testing.T) env) {
 		if _, err := place.Handle(t.Context(), setStatus{"o-1", "noted"}); err != nil || staged(t, e) != 0 {
 			t.Fatal(err)
 		}
-		broken := command(e, func(writ.Event) ([]dove.Message, error) { return nil, errors.New("cannot map") })
+		broken := command(e, func(context.Context, writ.Event) ([]dove.Message, error) { return nil, errors.New("cannot map") })
 		if _, err := broken.Handle(t.Context(), setStatus{"o-2", "placed"}); err == nil || err.Error() != "cannot map" {
 			t.Fatal(err)
 		}
-		untitled := command(e, func(writ.Event) ([]dove.Message, error) { return []dove.Message{{}}, nil })
+		untitled := command(e, func(context.Context, writ.Event) ([]dove.Message, error) { return []dove.Message{{}}, nil })
 		if _, err := untitled.Handle(t.Context(), setStatus{"o-2", "placed"}); err == nil || !strings.Contains(err.Error(), "no topic") {
 			t.Fatal(err)
 		}
