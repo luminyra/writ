@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/luminyra/seal v0.9.0
-	github.com/luminyra/writ v0.1.0
+	github.com/luminyra/writ v0.2.0
 )
 
 require (

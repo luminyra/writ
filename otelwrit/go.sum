@@ -27,8 +27,8 @@ github.com/luminyra/obs/telemetry v0.8.0 h1:jrtKgUOuKyK+vNVnOUPOCdQnZ3zzlVedY9gB
 github.com/luminyra/obs/telemetry v0.8.0/go.mod h1:s1XjJFv6MfH8TeyxC3Z4feZikLcRHYxjJTTDJxfvrIs=
 github.com/luminyra/veto v0.3.2 h1:MdSNK7CLglEPAwZlEd9d0EvbW8fsRafYLFjIaKvlY54=
 github.com/luminyra/veto v0.3.2/go.mod h1:UxgxH91I5RA71iS5gjl9pBDPM7uspnmg0RaMX8IUkqk=
-github.com/luminyra/writ v0.1.0 h1:3oaQSUKXDrEQIZQ9dIDzZEZ952xbcSDNpps3BlQm4/Y=
-github.com/luminyra/writ v0.1.0/go.mod h1:d4UYSedLwI9kLGqhvKCjm6un4wLczVr9EG0GFo0GRGY=
+github.com/luminyra/writ v0.2.0 h1:8i46DJH2EYvOqpsOxIIlOorWItc1EAvrInHJ6adnO5g=
+github.com/luminyra/writ v0.2.0/go.mod h1:d4UYSedLwI9kLGqhvKCjm6un4wLczVr9EG0GFo0GRGY=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
