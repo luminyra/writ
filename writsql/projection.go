@@ -23,6 +23,10 @@ import (
 // anyway, marked as stale, or ask the caller to retry.
 var ErrBehind = errs.Sentinel("writsql: projection is behind", errs.Code.Attr("WRIT_BEHIND"))
 
+// errMaxWait is the cause of a Wait that ran out of MaxWait, which is not
+// the caller's deadline.
+var errMaxWait = errors.New("writsql: MaxWait elapsed")
+
 // Attribute keys of the errors that Wait returns.
 const (
 	// ProjectionKey is the projection's name.
@@ -238,13 +242,14 @@ func (p *Projection) Version(ctx context.Context, aggregate string) (int64, erro
 //
 // Wait reads the position every Poll, and as soon as this process applies
 // a message. It gives up after MaxWait, or when ctx ends, with an error
-// matching [ErrBehind]; when ctx ends, the error also matches ctx's error.
-// Call it before the query opens a transaction.
+// matching [ErrBehind]; when ctx ends, the error also matches ctx's error
+// cause, such as [context.DeadlineExceeded], which an error after MaxWait
+// does not. Call it before the query opens a transaction.
 func (p *Projection) Wait(ctx context.Context, aggregate string, version int64) error {
 	if version <= 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.cfg.MaxWait)
+	ctx, cancel := context.WithTimeoutCause(ctx, p.cfg.MaxWait, errMaxWait)
 	defer cancel()
 	timer := time.NewTimer(p.cfg.Poll)
 	defer timer.Stop()

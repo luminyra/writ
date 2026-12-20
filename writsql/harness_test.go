@@ -511,6 +511,14 @@ func suite(t *testing.T, open func(t *testing.T) env) {
 		if applied, _ := writsql.AppliedKey.From(err); applied != 0 {
 			t.Fatal(applied)
 		}
+		// MaxWait running out is not the caller's deadline.
+		short, err := writsql.NewProjection(e.db, e.box, writsql.ProjectionConfig{Name: "orders.summary", Poll: 10 * time.Millisecond, MaxWait: 50 * time.Millisecond}, func(context.Context, dove.Message) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := short.Wait(t.Context(), "o-1", 1); !errors.Is(err, writsql.ErrBehind) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
 
 		done := make(chan error, 1)
 		go func() { done <- p.Wait(t.Context(), "o-1", 2) }()

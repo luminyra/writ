@@ -48,12 +48,22 @@ var buckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5,
 //
 //	writ.call.duration  s  histogram, by writ.operation, writ.kind and, for failures, error.type
 //
-// A failed call sets the span's status to Error and records the error.
-// A nil ins returns a nil middleware, which writ skips, for a service
-// whose telemetry is off.
-func Middleware(ins *telemetry.Instruments) writ.Middleware {
+// A failed call sets the span's status to Error, described by its
+// error.type, and records the error. A refused call, the caller's doing
+// as writ.Log tells it, gets error.type but keeps the status Unset and
+// records nothing of the error, whose message may carry the caller's
+// input: one whose error has an HTTPStatus method that reports a 4xx
+// status, such as writ.ErrNotFound, a validation error, which reports its
+// field, a call the caller canceled, or one that a [RefusedWhen] function
+// reports. A nil ins returns a nil middleware, which writ skips, for a
+// service whose telemetry is off.
+func Middleware(ins *telemetry.Instruments, opts ...Option) writ.Middleware {
 	if ins == nil {
 		return nil
+	}
+	var cfg config
+	for _, opt := range opts {
+		opt(&cfg)
 	}
 	tracer := ins.TracerProvider().Tracer(scope)
 	duration, err := ins.MeterProvider().Meter(scope).Float64Histogram("writ.call.duration", metric.WithUnit("s"),
@@ -71,14 +81,63 @@ func Middleware(ins *telemetry.Instruments) writ.Middleware {
 		if err != nil {
 			kind := errorType(err)
 			attrs = append(attrs, ErrorTypeKey.String(kind))
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
 			span.SetAttributes(ErrorTypeKey.String(kind))
+			if !refused(err) && !cfg.refuses(err) {
+				span.RecordError(err)
+				span.SetStatus(codes.Error, kind)
+			}
 		}
 		span.End()
 		duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributeSet(attribute.NewSet(attrs...)))
 		return err
 	}
+}
+
+// Option configures [Middleware].
+type Option func(*config)
+
+type config struct{ refused []func(error) bool }
+
+// RefusedWhen makes [Middleware] treat the errors that fn reports as
+// refusals, in addition to the ones it recognizes itself, as
+// writ.RefusedWhen does for writ.Log. Use it for an application's own
+// error types that carry no HTTP status.
+func RefusedWhen(fn func(error) bool) Option {
+	return func(c *config) {
+		if fn != nil {
+			c.refused = append(c.refused, fn)
+		}
+	}
+}
+
+func (c *config) refuses(err error) bool {
+	for _, fn := range c.refused {
+		if fn(err) {
+			return true
+		}
+	}
+	return false
+}
+
+// refused reports whether err is the caller's doing, as writ.Log decides:
+// a status in the 4xx range, a validation error, which reports its field,
+// or a canceled call.
+func refused(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	if e, ok := errors.AsType[interface {
+		error
+		HTTPStatus() int
+	}](err); ok {
+		status := e.HTTPStatus()
+		return status >= 400 && status < 500
+	}
+	_, ok := errors.AsType[interface {
+		error
+		Field() string
+	}](err)
+	return ok
 }
 
 // errorType returns a low-cardinality error type.

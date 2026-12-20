@@ -34,19 +34,23 @@ func TestMiddleware(t *testing.T) {
 	fail := func(err error) writ.Func[string, string] {
 		return func(context.Context, string) (string, error) { return "", err }
 	}
+	errRefused := errors.New("user u-1 may not")
 	cases := []struct {
-		err  error
-		want string
+		err     error
+		want    string
+		refused bool
 	}{
-		{nil, ""},
-		{writ.NotFound("order", "o-1"), "WRIT_NOT_FOUND"},
-		{fmt.Errorf("check: %w", fieldError{}), "validation"},
-		{context.DeadlineExceeded, "context.DeadlineExceeded"},
-		{context.Canceled, "context.Canceled"},
-		{errors.New("boom"), "_OTHER"},
+		{nil, "", false},
+		{writ.NotFound("order", "o-1"), "WRIT_NOT_FOUND", true},
+		{fmt.Errorf("check: %w", fieldError{}), "validation", true},
+		{context.DeadlineExceeded, "context.DeadlineExceeded", false},
+		{context.Canceled, "context.Canceled", true},
+		{errors.New("boom"), "_OTHER", false},
+		{errRefused, "_OTHER", true},
 	}
+	mw := otelwrit.Middleware(ins, otelwrit.RefusedWhen(func(err error) bool { return errors.Is(err, errRefused) }), otelwrit.RefusedWhen(nil))
 	for _, c := range cases {
-		q := writ.NewQuery("orders.Get", fail(c.err), otelwrit.Middleware(ins))
+		q := writ.NewQuery("orders.Get", fail(c.err), mw)
 		if _, err := q.Handle(t.Context(), "o-1"); !errors.Is(err, c.err) {
 			t.Fatal(err)
 		}
@@ -66,8 +70,14 @@ func TestMiddleware(t *testing.T) {
 				errType = a.Value.AsString()
 			}
 		}
-		if errType != c.want || (c.err != nil) != (s.Status().Code == codes.Error) {
+		failed := c.err != nil && !c.refused
+		if errType != c.want || failed != (s.Status().Code == codes.Error) {
 			t.Errorf("case %d: error.type %q, status %v", i, errType, s.Status())
+		}
+		// The status tells the error's type, never its message, and a
+		// refusal records no error event.
+		if failed && s.Status().Description != c.want || !failed && len(s.Events()) != 0 {
+			t.Errorf("case %d: status %v, events %v", i, s.Status(), s.Events())
 		}
 	}
 	var rm metricdata.ResourceMetrics
@@ -75,7 +85,8 @@ func TestMiddleware(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := rm.ScopeMetrics[0].Metrics[0]
-	if m.Name != "writ.call.duration" || len(m.Data.(metricdata.Histogram[float64]).DataPoints) != len(cases) {
+	// The two _OTHER errors share a series.
+	if m.Name != "writ.call.duration" || len(m.Data.(metricdata.Histogram[float64]).DataPoints) != len(cases)-1 {
 		t.Fatalf("%+v", m)
 	}
 }

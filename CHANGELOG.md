@@ -6,6 +6,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [writsql 0.4.1, otelwrit 0.3.0] - 2026-12-20
+
+Released as `writsql/v0.4.1` and `otelwrit/v0.3.0`.
+
+### Changed
+
+- `otelwrit`: a refused call, the caller's doing as `writ.Log` decides (a 4xx `HTTPStatus`, a validation error or a canceled call), keeps the span's status Unset and records no error event, so a span shows no error for a caller's mistake, nor a message that may carry their input. A failed call's status description is its `error.type` instead of the error's message; the error is still recorded as an event.
+
+### Added
+
+- `otelwrit`: `Middleware` takes options; `RefusedWhen` adds a classifier for an application's own refusals, as `writ.RefusedWhen` does for `Log`.
+
+### Fixed
+
+- `writsql`: a `Wait` that runs out of `MaxWait` no longer matches `context.DeadlineExceeded`, which, as documented, only an error of the caller's own context ending matches. Both still match `ErrBehind`.
+
 ## [0.5.0] - 2026-12-20
 
 Released as `v0.5.0`.
