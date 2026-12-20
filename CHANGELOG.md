@@ -6,6 +6,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0, writsql 0.2.0] - 2026-12-20
+
+Released as `v0.2.0` and `writsql/v0.2.0`.
+
+### Added
+
+- `After` runs a function once the rest of the chain succeeded, for effects that must wait for the commit.
+- `Log` takes options; `RefusedWhen` adds a classifier for an application's own refusals, logged at info level.
+- `Collecting` reports whether a context collects events, since `Track` and `Raise` drop them without a collector.
+- `writsql`: `CommitTo` runs a command in a transaction and hands its events to any number of `Sink`s in it. `Outbox` is the sink that `Commit` uses, so a command can stage in several outboxes, and an application can add its own sinks, such as an audit log.
+- `writsql`: `WithoutHeaders` stops an outbox from adding the writ-* headers, for messages with a header contract of their own.
+
+### Changed
+
+- The doc comments of `Transaction` and `Collector` point at `writsql` instead of a nonexistent `durable` package.
+- The `Root` doc says that an aggregate must not declare its own `ID` or `Version`, which would shadow Root's.
+
 ## [writsql 0.1.0, otelwrit 0.1.0, writpass 0.1.0] - 2026-12-18
 
 Released as `writsql/v0.1.0`, `otelwrit/v0.1.0`, `writpass/v0.1.0`.

@@ -90,6 +90,12 @@ type Aggregate interface {
 //
 // Root is not safe for concurrent use; an aggregate belongs to one command
 // at a time.
+//
+// Root's ID and Version methods are promoted to the aggregate, so the
+// aggregate must not declare a field or method of the same name, which
+// would shadow them: keep the ID in the Root, not in an ID field. The
+// methods have pointer receivers, like the [Aggregate] interface, so call
+// them on a *T.
 type Root struct {
 	id      string
 	version int64
@@ -172,7 +178,7 @@ func Track(ctx context.Context, a Aggregate) {
 
 // Raise passes events to the [Collector] in ctx, for events that no
 // aggregate records, such as one about a batch. Without a collector, they
-// are dropped.
+// are dropped; [Collecting] tells whether ctx has one.
 func Raise(ctx context.Context, events ...Event) {
 	if c, _ := ctx.Value(collectorKey{}).(*Collector); c != nil && len(events) > 0 {
 		c.mu.Lock()
@@ -182,8 +188,8 @@ func Raise(ctx context.Context, events ...Event) {
 }
 
 // Collector gathers the events of the aggregates that a command saves, for
-// a middleware that runs around the command, such as the outbox middleware
-// of github.com/luminyra/writ/durable. Each call of the command needs its
+// a middleware that runs around the command, such as Commit of
+// github.com/luminyra/writ/writsql. Each call of the command needs its
 // own Collector.
 type Collector struct {
 	mu     sync.Mutex
@@ -195,6 +201,15 @@ type collectorKey struct{}
 // Collect returns ctx carrying c, for [Track] and [Raise].
 func Collect(ctx context.Context, c *Collector) context.Context {
 	return context.WithValue(ctx, collectorKey{}, c)
+}
+
+// Collecting reports whether ctx carries a [Collector], that is whether
+// [Track] and [Raise] hand events on instead of dropping them. A
+// repository or a test can check it to catch a command that saves
+// aggregates without an event-handling layer.
+func Collecting(ctx context.Context) bool {
+	c, _ := ctx.Value(collectorKey{}).(*Collector)
+	return c != nil
 }
 
 // Take returns the events collected so far, in the order they were

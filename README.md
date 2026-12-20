@@ -225,6 +225,14 @@ error. Use a `Decorator[In, Out]` when you need the typed input or
 result, such as to replay the stored result of an idempotent request.
 `NewCommand` panics if a decorator's types differ from the handler's.
 
+### Run something after the commit, or log your own refusals
+
+`writ.After(fn)` runs `fn` once the rest of the chain succeeded. Put it
+outside the transaction layer for an effect that must not happen when the
+command fails, such as an alert or a cache eviction. `writ.Log` logs 4xx,
+validation and canceled errors at info level; pass
+`writ.RefusedWhen(fn)` for your own error types that carry no HTTP status.
+
 ### Load, change, save
 
 A command loads the aggregate, calls a domain method that checks the rules
@@ -243,7 +251,28 @@ empty. The key is the aggregate ID, which keeps one aggregate's messages
 in order. The time is the event's. The headers `writ-event`,
 `writ-aggregate` and `writ-version` name the event, the aggregate and its
 version. Keep the payload a contract of its own, not your domain struct,
-once other teams consume it.
+once other teams consume it. When the messages leave the service with a
+header contract of their own, pass `writsql.WithoutHeaders()`; projections
+need the headers, so keep them on an outbox that projections read.
+
+### Write events to more than one place
+
+`writsql.Commit(db, box, m)` is `writsql.CommitTo(db, writsql.Outbox(db,
+box, m))`. `CommitTo` takes any number of sinks and runs them, in order,
+in the command's transaction once the handler succeeded. A sink is a
+`func(ctx, []writ.Event) error`; its error rolls back the command.
+
+```go
+commit := writsql.CommitTo(db,
+	writsql.Outbox(db, work, workMessages),                            // jobs for this service
+	writsql.Outbox(db, events, eventMessages, writsql.WithoutHeaders()), // public events
+	audit.Sink,                                                         // an audit row per event
+)
+```
+
+`writ.Collecting(ctx)` reports whether a context collects events, for a
+repository or a test that wants to catch a save outside such a layer,
+where `Track` and `Raise` drop them.
 
 ### Build a read model and read your own write
 
@@ -373,11 +402,11 @@ consumer lag of a healthy system, not an outage.
 | --- | --- |
 | Use cases | `Handler`, `Command`, `Query`, `Func`, `NewCommand`, `NewQuery`, `Info`, `Kind` |
 | Layers | `Layer`, `Middleware`, `Call`, `Decorator` |
-| Built-in middleware | `Validate`, `Transaction`, `Transactor`, `Log`, `Authenticate`, `Authorize` |
-| Aggregates and events | `Root`, `NewRoot`, `LoadRoot`, `Aggregate`, `Event`, `EventMeta`, `Track`, `Raise`, `Collector`, `Collect` |
+| Built-in middleware | `Validate`, `Transaction`, `Transactor`, `Log`, `LogOption`, `RefusedWhen`, `After`, `Authenticate`, `Authorize` |
+| Aggregates and events | `Root`, `NewRoot`, `LoadRoot`, `Aggregate`, `Event`, `EventMeta`, `Track`, `Raise`, `Collector`, `Collect`, `Collecting` |
 | Caller | `Principal`, `WithPrincipal`, `PrincipalFrom`, `writpass.Principal`, `writpass.FromIdentity` |
 | Errors | `ErrNotFound`, `ErrConflict`, `ErrUnauthenticated`, `ErrForbidden`, `NotFound`, `Conflict`, `KindKey`, `IDKey`, `VersionKey` |
-| Outbox | `writsql.Commit`, `writsql.Mapper`, `HeaderEvent`, `HeaderAggregate`, `HeaderVersion` |
+| Outbox | `writsql.Commit`, `writsql.CommitTo`, `writsql.Sink`, `writsql.Outbox`, `writsql.Option`, `writsql.WithoutHeaders`, `writsql.Mapper`, `HeaderEvent`, `HeaderAggregate`, `HeaderVersion` |
 | Projections | `writsql.NewProjection`, `ProjectionConfig`, `Apply`, `Projection.Handler`, `Projection.Wait`, `Projection.Version`, `Projection.Schema`, `ErrBehind` |
 | Telemetry | `otelwrit.Middleware` |
 | Tests | `writtest.Repo`, `writtest.Recorder`, `Names`, `Find`, `AssertNames` |

@@ -7,7 +7,9 @@
 // the outbox table, through Outbox.TxPublisher and cask's TxOf. The outbox
 // relay publishes them once the transaction has committed, so an event is
 // never lost to a crash between the commit and the publication, and never
-// published for a command that rolled back.
+// published for a command that rolled back. [CommitTo] runs any number of
+// [Sink]s in the transaction instead: several [Outbox] sinks, or an
+// application's own, such as an audit log.
 //
 // A [Projection] applies those messages to a read model in a transaction
 // that also records the message as handled, through dove.Dedup and

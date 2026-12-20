@@ -20,9 +20,9 @@ type Transactor interface {
 // retries on serialization failures, as cask does, runs the handler again,
 // so the handler must load what it changes inside the call.
 //
-// For commands whose events go to an outbox, use the middleware of
-// github.com/luminyra/writ/durable instead, which runs the transaction
-// itself.
+// For commands whose events go to an outbox, use Commit or CommitTo of
+// github.com/luminyra/writ/writsql instead, which run the transaction
+// themselves.
 func Transaction(db Transactor) Middleware {
 	if db == nil {
 		panic("writ: Transaction needs a transactor")
@@ -47,17 +47,39 @@ func Validate() Middleware {
 	}
 }
 
+// LogOption configures [Log].
+type LogOption func(*logConfig)
+
+type logConfig struct {
+	refused []func(error) bool
+}
+
+// RefusedWhen makes [Log] treat the errors that fn reports as refusals,
+// logged at info level, in addition to the ones it recognizes itself. Use
+// it for an application's own error types that carry no HTTP status.
+func RefusedWhen(fn func(error) bool) LogOption {
+	return func(c *logConfig) {
+		if fn != nil {
+			c.refused = append(c.refused, fn)
+		}
+	}
+}
+
 // Log writes one record per call to logger: at debug level when the call
-// succeeds, at info level when it is refused with an error whose
-// HTTPStatus method reports a 4xx status, such as [ErrNotFound], with a
-// validation error or when the caller canceled it, and at error level
-// otherwise. Records carry the
-// operation, the kind, the duration and the error, and are written with
-// the call's context, so a handler from github.com/luminyra/obs adds the
-// request's attributes.
-func Log(logger *slog.Logger) Middleware {
+// succeeds, at info level when it is refused, and at error level
+// otherwise. A call is refused when its error has an HTTPStatus method
+// that reports a 4xx status, such as [ErrNotFound], is a validation error,
+// which reports its field, when the caller canceled it, or when a
+// [RefusedWhen] function says so. Records carry the operation, the kind,
+// the duration and the error, and are written with the call's context, so
+// a handler from github.com/luminyra/obs adds the request's attributes.
+func Log(logger *slog.Logger, opts ...LogOption) Middleware {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	var cfg logConfig
+	for _, opt := range opts {
+		opt(&cfg)
 	}
 	return func(ctx context.Context, call Call, next func(context.Context) error) error {
 		start := time.Now()
@@ -65,7 +87,7 @@ func Log(logger *slog.Logger) Middleware {
 		level := slog.LevelDebug
 		switch {
 		case err == nil:
-		case refused(err):
+		case refused(err) || cfg.refuses(err):
 			level = slog.LevelInfo
 		default:
 			level = slog.LevelError
@@ -84,6 +106,35 @@ func Log(logger *slog.Logger) Middleware {
 		}
 		logger.LogAttrs(ctx, level, msg, attrs...)
 		return err
+	}
+}
+
+func (c *logConfig) refuses(err error) bool {
+	for _, fn := range c.refused {
+		if fn(err) {
+			return true
+		}
+	}
+	return false
+}
+
+// After runs fn once the rest of the chain returned nil, with the call's
+// context. Put it outside the transaction layer, so that fn runs after the
+// commit: for a notification, a cache eviction or another effect that must
+// not happen when the command fails. fn cannot fail the call. When the
+// call joins a transaction that its context already carries, the outer
+// transaction may still roll back; for effects that must wait for it, use
+// the AfterCommit method of *cask.DB inside the handler instead.
+func After(fn func(ctx context.Context, call Call)) Middleware {
+	if fn == nil {
+		panic("writ: After needs a function")
+	}
+	return func(ctx context.Context, call Call, next func(context.Context) error) error {
+		if err := next(ctx); err != nil {
+			return err
+		}
+		fn(ctx, call)
+		return nil
 	}
 }
 

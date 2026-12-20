@@ -20,8 +20,9 @@ import (
 
 // env is a database with an outbox, an orders table and its read model.
 type env struct {
-	db  *cask.DB
-	box *outbox.Outbox
+	db         *cask.DB
+	box        *outbox.Outbox
+	boxDialect outbox.Dialect
 	// ph returns the placeholder of the n-th argument.
 	ph func(n int) string
 }
@@ -50,7 +51,7 @@ func setup(t *testing.T, pool *sql.DB, dialect cask.Dialect, boxDialect outbox.D
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := env{db: db, box: box, ph: ph}
+	e := env{db: db, box: box, boxDialect: boxDialect, ph: ph}
 	stmts := append(box.Schema(),
 		"DROP TABLE IF EXISTS orders",
 		"CREATE TABLE orders (id VARCHAR(64) PRIMARY KEY, status VARCHAR(32) NOT NULL, version BIGINT NOT NULL)",
@@ -133,6 +134,11 @@ type setStatus struct{ ID, Status string }
 // command builds the use case under test: create the order when it does
 // not exist, then set its status.
 func command(e env, m writsql.Mapper) writ.Command[setStatus, int64] {
+	return commandWith(e, writsql.Commit(e.db, e.box, m))
+}
+
+// commandWith builds the use case with commit as its event layer.
+func commandWith(e env, commit writ.Layer) writ.Command[setStatus, int64] {
 	repo := orders{e}
 	h := writ.Func[setStatus, int64](func(ctx context.Context, c setStatus) (int64, error) {
 		o, err := repo.Load(ctx, c.ID)
@@ -155,7 +161,7 @@ func command(e env, m writsql.Mapper) writ.Command[setStatus, int64] {
 		}
 		return o.Version(), nil
 	})
-	return writ.NewCommand("orders.SetStatus", h, writsql.Commit(e.db, e.box, m))
+	return writ.NewCommand("orders.SetStatus", h, commit)
 }
 
 // capture is a publisher that the relay forwards to.
@@ -239,6 +245,56 @@ func suite(t *testing.T, open func(t *testing.T) env) {
 				m.Headers[writsql.HeaderVersion] != want.version || m.Headers["x-extra"] != "1" {
 				t.Errorf("message %d: %+v", i, m)
 			}
+		}
+	})
+
+	t.Run("CommitToRunsEverySink", func(t *testing.T) {
+		e := open(t)
+		work, err := outbox.New(e.db.Pool(), outbox.Config{Table: "writ_work", Dialect: e.boxDialect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range append(work.Schema(), "DELETE FROM writ_work") {
+			if _, err := e.db.Pool().ExecContext(t.Context(), stmt); err != nil {
+				t.Fatal(stmt, err)
+			}
+		}
+		var seen []string
+		audit := func(ctx context.Context, events []writ.Event) error {
+			for _, ev := range events {
+				seen = append(seen, ev.EventName())
+			}
+			if len(events) > 0 && events[0].EventName() == "order.refused" {
+				return errors.New("audit refused")
+			}
+			return nil
+		}
+		cmd := commandWith(e, writsql.CommitTo(e.db,
+			writsql.Outbox(e.db, e.box, mapper),
+			writsql.Outbox(e.db, work, mapper, writsql.WithoutHeaders()),
+			audit))
+		if _, err := cmd.Handle(t.Context(), setStatus{"o-1", "placed"}); err != nil {
+			t.Fatal(err)
+		}
+		if n := staged(t, e); n != 1 {
+			t.Fatalf("staged %d in the first outbox, want 1", n)
+		}
+		got := relay(t, env{db: e.db, box: work}).wait(t, 1)[0]
+		if _, ok := got.Headers[writsql.HeaderEvent]; ok || got.Headers["x-extra"] != "1" || got.Key != "o-1" {
+			t.Errorf("work message without writ-* headers: %+v", got)
+		}
+		// A sink's error rolls back the change and every outbox.
+		if _, err := cmd.Handle(t.Context(), setStatus{"o-1", "refused"}); err == nil {
+			t.Fatal("a failing sink committed")
+		}
+		if n := staged(t, e); n != 1 {
+			t.Fatalf("staged %d after a rollback, want 1", n)
+		}
+		if o, err := (orders{e}).Load(t.Context(), "o-1"); err != nil || o.Status != "placed" {
+			t.Fatalf("order after a rollback: %+v %v", o, err)
+		}
+		if strings.Join(seen, ",") != "order.placed,order.refused" {
+			t.Errorf("audit saw %v", seen)
 		}
 	})
 

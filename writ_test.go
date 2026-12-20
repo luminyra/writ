@@ -221,6 +221,57 @@ func TestLogLevels(t *testing.T) {
 	}
 }
 
+func TestLogRefusedWhen(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	mine := errors.New("quota exhausted")
+	q := writ.NewQuery("q", writ.Func[string, string](func(context.Context, string) (string, error) {
+		return "", fmt.Errorf("send: %w", mine)
+	}), writ.Log(logger, writ.RefusedWhen(nil), writ.RefusedWhen(func(err error) bool { return errors.Is(err, mine) })))
+	_, _ = q.Handle(t.Context(), "")
+	if !strings.Contains(buf.String(), "level=INFO") {
+		t.Errorf("classified refusal: %s", buf.String())
+	}
+	buf.Reset()
+	_, _ = writ.NewQuery("q", writ.Func[string, string](func(context.Context, string) (string, error) {
+		return "", errors.New("boom")
+	}), writ.Log(logger, writ.RefusedWhen(func(error) bool { return false }))).Handle(t.Context(), "")
+	if !strings.Contains(buf.String(), "level=ERROR") {
+		t.Errorf("unclassified failure: %s", buf.String())
+	}
+}
+
+func TestAfter(t *testing.T) {
+	var ran []string
+	after := writ.After(func(_ context.Context, call writ.Call) { ran = append(ran, call.Operation) })
+	if _, err := writ.NewCommand("ok", echo(), after).Handle(t.Context(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	fail := writ.Func[string, string](func(context.Context, string) (string, error) { return "", errors.New("boom") })
+	if _, err := writ.NewCommand("fail", fail, after).Handle(t.Context(), "x"); err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Join(ran, ",") != "ok" {
+		t.Errorf("ran after %v", ran)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("accepted a nil function")
+		}
+	}()
+	writ.After(nil)
+}
+
+func TestCollecting(t *testing.T) {
+	if writ.Collecting(t.Context()) {
+		t.Error("a bare context collects")
+	}
+	var c writ.Collector
+	if !writ.Collecting(writ.Collect(t.Context(), &c)) {
+		t.Error("a context with a collector does not collect")
+	}
+}
+
 type http500 struct{}
 
 func (http500) Error() string   { return "internal" }
