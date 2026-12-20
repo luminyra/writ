@@ -67,8 +67,28 @@ func TestMiddlewareError(t *testing.T) {
 	}
 	failing := writ.Func[string, string](func(context.Context, string) (string, error) { return "partial", errors.New("failed") })
 	pass := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error { return next(ctx) })
-	if out, err := writ.NewQuery("q", failing, pass).Handle(t.Context(), "x"); out != "" || err == nil {
-		t.Fatal("a failed call through a middleware returns the zero result", out, err)
+	if out, err := writ.NewQuery("q", failing, pass).Handle(t.Context(), "x"); out != "partial" || err == nil {
+		t.Fatal("a handler's error passed through keeps its result", out, err)
+	}
+	wrap := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
+		if err := next(ctx); err != nil {
+			return fmt.Errorf("tx: %w", err)
+		}
+		return nil
+	})
+	if out, err := writ.NewQuery("q", failing, wrap, pass).Handle(t.Context(), "x"); out != "partial" || err == nil {
+		t.Fatal("a wrapped handler's error keeps its result", out, err)
+	}
+	other := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
+		_ = next(ctx)
+		return errors.New("commit failed")
+	})
+	if out, err := writ.NewQuery("q", failing, other).Handle(t.Context(), "x"); out != "" || err == nil {
+		t.Fatal("a middleware's own error returns the zero result", out, err)
+	}
+	ok := writ.Func[string, string](func(context.Context, string) (string, error) { return "done", nil })
+	if out, err := writ.NewQuery("q", ok, other).Handle(t.Context(), "x"); out != "" || err == nil {
+		t.Fatal("a middleware failing after success returns the zero result", out, err)
 	}
 }
 
@@ -262,6 +282,16 @@ func TestAfter(t *testing.T) {
 	writ.After(nil)
 }
 
+func TestRaiseSetsTheTime(t *testing.T) {
+	var c writ.Collector
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	writ.Raise(writ.Collect(t.Context(), &c), &writ.EventMeta{Name: "batch.done"}, &writ.EventMeta{Name: "kept", At: at})
+	events := c.Take()
+	if len(events) != 2 || events[0].OccurredAt().IsZero() || !events[1].OccurredAt().Equal(at) {
+		t.Errorf("events: %+v", events)
+	}
+}
+
 func TestCollecting(t *testing.T) {
 	if writ.Collecting(t.Context()) {
 		t.Error("a bare context collects")
@@ -295,6 +325,75 @@ func TestAggregateWithItsOwnID(t *testing.T) {
 	}
 	if events := c.Take(); len(events) != 1 || events[0].AggregateID() != "t-1" {
 		t.Errorf("events: %v", events)
+	}
+}
+
+// fakeTx is a Transactor without a database.
+type fakeTx struct{ commits, rollbacks int }
+
+func (f *fakeTx) Tx(ctx context.Context, fn func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		f.rollbacks++
+		return err
+	}
+	f.commits++
+	return nil
+}
+
+func TestCommitTo(t *testing.T) {
+	var tx fakeTx
+	var got []string
+	sink := func(_ context.Context, events []writ.Event) error {
+		for _, e := range events {
+			got = append(got, e.EventName())
+		}
+		if len(events) == 1 && events[0].EventName() == "ticket.refused" {
+			return errors.New("refused by the sink")
+		}
+		return nil
+	}
+	cmd := writ.NewCommand("tickets.Open", writ.Func[string, struct{}](func(ctx context.Context, name string) (struct{}, error) {
+		if name == "" {
+			return struct{}{}, errors.New("no name")
+		}
+		writ.Raise(ctx, &writ.EventMeta{Name: name, Aggregate: "t-1"})
+		return struct{}{}, nil
+	}), writ.CommitTo(&tx, sink))
+	for _, in := range []string{"ticket.opened", "", "ticket.refused"} {
+		_, _ = cmd.Handle(t.Context(), in)
+	}
+	if tx.commits != 1 || tx.rollbacks != 2 || strings.Join(got, ",") != "ticket.opened,ticket.refused" {
+		t.Errorf("commits %d, rollbacks %d, events %v", tx.commits, tx.rollbacks, got)
+	}
+	for name, f := range map[string]func(){
+		"nil transactor": func() { writ.CommitTo(nil, sink) },
+		"no sink":        func() { writ.CommitTo(&tx) },
+		"nil sink":       func() { writ.CommitTo(&tx, nil) },
+		"nil OnSuccess":  func() { writ.OnSuccess[string, string](nil) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			f()
+		}()
+	}
+}
+
+func TestOnSuccess(t *testing.T) {
+	var seen []string
+	on := writ.OnSuccess(func(_ context.Context, in, out string) { seen = append(seen, in+"="+out) })
+	if _, err := writ.NewCommand("ok", echo(), on).Handle(t.Context(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	fail := writ.Func[string, string](func(context.Context, string) (string, error) { return "", errors.New("boom") })
+	if _, err := writ.NewCommand("fail", fail, on).Handle(t.Context(), "y"); err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Join(seen, ",") != "x=x" {
+		t.Errorf("seen %v", seen)
 	}
 }
 

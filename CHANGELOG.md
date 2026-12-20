@@ -6,6 +6,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0, writsql 0.4.0, otelwrit 0.2.0, writpass 0.1.1] - 2026-12-20
+
+Released as `v0.4.0`, `writsql/v0.4.0`, `otelwrit/v0.2.0` and `writpass/v0.1.1`.
+
+### Added
+
+- `CommitTo` and `Sink` in the root module: a transaction of any `Transactor` whose sinks take the command's events in it, without the dove dependency of writsql.
+- A middleware that passes on its handler's error, as is or wrapped, now returns the handler's result with it, so a handler that fails can return what it knows. A middleware's own error still returns the zero result.
+- `Raise` sets the time of an `EventMeta` event that has none, as `Root.Record` does.
+- `OnSuccess`, a typed decorator that calls a function with the input and result of each call that succeeds, for post-commit effects that need the result.
+
+### Changed
+
+- `writsql`: `Sink` is an alias of `writ.Sink`, and `CommitTo` calls `writ.CommitTo`.
+- `otelwrit`: `Middleware(nil)` returns a nil middleware, which writ skips, instead of panicking. Requires writ v0.4.0.
+- `writpass`: requires writ v0.4.0.
+
 ## [0.3.0, writsql 0.3.0] - 2026-12-20
 
 Released as `v0.3.0` and `writsql/v0.3.0`.

@@ -2,6 +2,7 @@ package writ
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -122,18 +123,23 @@ type wrapped[In, Out any] struct {
 	next Handler[In, Out]
 }
 
+// Handle returns the inner result with the middleware's error when that
+// error is, or wraps, the one the inner handler returned: a handler that
+// fails can return what it knows, such as the record it refused to change,
+// through layers that pass its error on. When the middleware fails on its
+// own, the result is the zero value.
 func (w wrapped[In, Out]) Handle(ctx context.Context, in In) (Out, error) {
 	var out Out
+	var inner error
 	err := w.mw(ctx, Call{Info: w.info, Input: in}, func(ctx context.Context) error {
-		var err error
-		out, err = w.next.Handle(ctx, in)
-		return err
+		out, inner = w.next.Handle(ctx, in)
+		return inner
 	})
-	if err != nil {
+	if err != nil && (inner == nil || !errors.Is(err, inner)) {
 		var zero Out
 		return zero, err
 	}
-	return out, nil
+	return out, err
 }
 
 // typeName returns the name of T, such as "orders.PlaceOrder".

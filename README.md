@@ -220,8 +220,11 @@ func Timeout(d time.Duration) writ.Middleware {
 }
 ```
 
-When it returns an error, the handler returns its zero result and that
-error. Use a `Decorator[In, Out]` when you need the typed input or
+When it returns an error of its own, the handler returns its zero result
+and that error. When it passes on the handler's error, as is or wrapped,
+the handler's result comes with it, so a handler that fails can return
+what it knows, such as the record it refused to change. Don't read such a
+result as committed: the transaction rolled back. Use a `Decorator[In, Out]` when you need the typed input or
 result, such as to replay the stored result of an idempotent request.
 `NewCommand` panics if a decorator's types differ from the handler's.
 
@@ -229,7 +232,10 @@ result, such as to replay the stored result of an idempotent request.
 
 `writ.After(fn)` runs `fn` once the rest of the chain succeeded. Put it
 outside the transaction layer for an effect that must not happen when the
-command fails, such as an alert or a cache eviction. `writ.Log` logs 4xx,
+command fails, such as an alert or a cache eviction. When the effect needs
+the result, such as the revision a command published, use the typed
+decorator `writ.OnSuccess(func(ctx, in, out))` in the same place.
+`writ.Log` logs 4xx,
 validation and canceled errors at info level; pass
 `writ.RefusedWhen(fn)` for your own error types that carry no HTTP status.
 
@@ -262,22 +268,30 @@ transaction is retried, so it must not write.
 
 ### Write events to more than one place
 
-`writsql.Commit(db, box, m)` is `writsql.CommitTo(db, writsql.Outbox(db,
-box, m))`. `CommitTo` takes any number of sinks and runs them, in order,
-in the command's transaction once the handler succeeded. A sink is a
-`func(ctx, []writ.Event) error`; its error rolls back the command.
+`writ.CommitTo(tx, sinks...)` runs the command in a transaction of any
+`writ.Transactor` and, once the handler succeeded, hands the collected
+events to each sink in turn, in that transaction. A sink is a
+`func(ctx, []writ.Event) error`; its error rolls back the command. It lives
+in the root module, so a service whose events stay in its own tables, such
+as an audit log, needs no messaging dependency:
 
 ```go
-commit := writsql.CommitTo(db,
+commit := writ.CommitTo(db, audit.Sink)
+```
+
+`writsql.Commit(db, box, m)` is `writ.CommitTo(db, writsql.Outbox(db, box,
+m))`, and `writsql.CommitTo` and `writsql.Sink` are the same as writ's.
+
+```go
+commit := writ.CommitTo(db,
 	writsql.Outbox(db, work, workMessages),                            // jobs for this service
 	writsql.Outbox(db, events, eventMessages, writsql.WithoutHeaders()), // public events
 	audit.Sink,                                                         // an audit row per event
 )
 ```
 
-`CommitTo` takes any `writ.Transactor`, not only a `*cask.DB`, so unit
-tests can run commands with their own sinks over a fake store. `Outbox`
-needs the `*cask.DB`.
+Unit tests can run commands with their own sinks over a fake store's
+transactor. `writsql.Outbox` needs the `*cask.DB`.
 
 `writ.Collecting(ctx)` reports whether a context collects events, for a
 repository or a test that wants to catch a save outside such a layer,
@@ -411,7 +425,7 @@ consumer lag of a healthy system, not an outage.
 | --- | --- |
 | Use cases | `Handler`, `Command`, `Query`, `Func`, `NewCommand`, `NewQuery`, `Info`, `Kind` |
 | Layers | `Layer`, `Middleware`, `Call`, `Decorator` |
-| Built-in middleware | `Validate`, `Transaction`, `Transactor`, `Log`, `LogOption`, `RefusedWhen`, `After`, `Authenticate`, `Authorize` |
+| Built-in middleware | `Validate`, `Transaction`, `Transactor`, `CommitTo`, `Sink`, `Log`, `LogOption`, `RefusedWhen`, `After`, `OnSuccess`, `Authenticate`, `Authorize` |
 | Aggregates and events | `Root`, `NewRoot`, `LoadRoot`, `Aggregate`, `Event`, `EventMeta`, `Track`, `Raise`, `Collector`, `Collect`, `Collecting`, `IDOf`, `VersionOf` |
 | Caller | `Principal`, `WithPrincipal`, `PrincipalFrom`, `writpass.Principal`, `writpass.FromIdentity` |
 | Errors | `ErrNotFound`, `ErrConflict`, `ErrUnauthenticated`, `ErrForbidden`, `NotFound`, `Conflict`, `KindKey`, `IDKey`, `VersionKey` |

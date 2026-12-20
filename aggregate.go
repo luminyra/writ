@@ -184,9 +184,17 @@ func Track(ctx context.Context, a Aggregate) {
 }
 
 // Raise passes events to the [Collector] in ctx, for events that no
-// aggregate records, such as one about a batch. Without a collector, they
-// are dropped; [Collecting] tells whether ctx has one.
+// aggregate records, such as one about a batch. Like [Root.Record], it
+// sets the time of an event that embeds [EventMeta], is passed by pointer
+// and has no At yet; the aggregate ID, if any, is the caller's to set.
+// Without a collector, the events are dropped; [Collecting] tells whether
+// ctx has one.
 func Raise(ctx context.Context, events ...Event) {
+	for _, e := range events {
+		if m, ok := e.(interface{ meta() *EventMeta }); ok && m.meta().At.IsZero() {
+			m.meta().At = time.Now()
+		}
+	}
 	if c, _ := ctx.Value(collectorKey{}).(*Collector); c != nil && len(events) > 0 {
 		c.mu.Lock()
 		c.events = append(c.events, events...)
