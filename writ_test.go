@@ -261,6 +261,29 @@ func TestLogRefusedWhen(t *testing.T) {
 	}
 }
 
+type loud struct{}
+
+func (loud) Error() string { return "loud" }
+func (loud) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("message", "loud"), slog.String("stacktrace", "frames"))
+}
+
+func TestLogErrorValue(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	fail := writ.Func[string, string](func(context.Context, string) (string, error) { return "", loud{} })
+	_, _ = writ.NewQuery("q", fail, writ.Log(logger)).Handle(t.Context(), "")
+	if !strings.Contains(buf.String(), "error.stacktrace=frames") {
+		t.Errorf("default value: %s", buf.String())
+	}
+	buf.Reset()
+	brief := writ.ErrorValue(func(err error) slog.Value { return slog.StringValue(err.Error()) })
+	_, _ = writ.NewQuery("q", fail, writ.Log(logger, writ.ErrorValue(nil), brief)).Handle(t.Context(), "")
+	if out := buf.String(); !strings.Contains(out, "error=loud") || strings.Contains(out, "stacktrace") {
+		t.Errorf("shaped value: %s", out)
+	}
+}
+
 func TestAfter(t *testing.T) {
 	var ran []string
 	after := writ.After(func(_ context.Context, call writ.Call) { ran = append(ran, call.Operation) })

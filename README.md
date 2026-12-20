@@ -238,6 +238,9 @@ decorator `writ.OnSuccess(func(ctx, in, out))` in the same place.
 `writ.Log` logs 4xx,
 validation and canceled errors at info level; pass
 `writ.RefusedWhen(fn)` for your own error types that carry no HTTP status.
+The error is logged as is, so an error from `errs` writes its stack trace;
+pass `writ.ErrorValue(fn)` to log another value instead, such as only the
+message.
 
 ### Load, change, save
 
@@ -425,7 +428,7 @@ consumer lag of a healthy system, not an outage.
 | --- | --- |
 | Use cases | `Handler`, `Command`, `Query`, `Func`, `NewCommand`, `NewQuery`, `Info`, `Kind` |
 | Layers | `Layer`, `Middleware`, `Call`, `Decorator` |
-| Built-in middleware | `Validate`, `Transaction`, `Transactor`, `CommitTo`, `Sink`, `Log`, `LogOption`, `RefusedWhen`, `After`, `OnSuccess`, `Authenticate`, `Authorize` |
+| Built-in middleware | `Validate`, `Transaction`, `Transactor`, `CommitTo`, `Sink`, `Log`, `LogOption`, `RefusedWhen`, `ErrorValue`, `After`, `OnSuccess`, `Authenticate`, `Authorize` |
 | Aggregates and events | `Root`, `NewRoot`, `LoadRoot`, `Aggregate`, `Event`, `EventMeta`, `Track`, `Raise`, `Collector`, `Collect`, `Collecting`, `IDOf`, `VersionOf` |
 | Caller | `Principal`, `WithPrincipal`, `PrincipalFrom`, `writpass.Principal`, `writpass.FromIdentity` |
 | Errors | `ErrNotFound`, `ErrConflict`, `ErrUnauthenticated`, `ErrForbidden`, `NotFound`, `Conflict`, `KindKey`, `IDKey`, `VersionKey` |

@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+Released as `v0.5.0`.
+
+### Added
+
+- `ErrorValue`, a `Log` option that sets the value logged for a call's error, for example only its message instead of the attributes and stack trace an `errs` error carries.
+
 ## [0.4.0, writsql 0.4.0, otelwrit 0.2.0, writpass 0.1.1] - 2026-12-20
 
 Released as `v0.4.0`, `writsql/v0.4.0`, `otelwrit/v0.2.0` and `writpass/v0.1.1`.

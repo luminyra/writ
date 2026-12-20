@@ -52,6 +52,7 @@ type LogOption func(*logConfig)
 
 type logConfig struct {
 	refused []func(error) bool
+	value   func(error) slog.Value
 }
 
 // RefusedWhen makes [Log] treat the errors that fn reports as refusals,
@@ -65,13 +66,26 @@ func RefusedWhen(fn func(error) bool) LogOption {
 	}
 }
 
+// ErrorValue makes [Log] write fn(err) as the record's error attribute
+// instead of the error itself. By default the error is logged as is, so
+// an error that implements [slog.LogValuer], such as one from
+// github.com/luminyra/errs, writes all its attributes, including its stack
+// trace. Return slog.StringValue(err.Error()) to log only the message.
+func ErrorValue(fn func(error) slog.Value) LogOption {
+	return func(c *logConfig) {
+		if fn != nil {
+			c.value = fn
+		}
+	}
+}
+
 // Log writes one record per call to logger: at debug level when the call
 // succeeds, at info level when it is refused, and at error level
 // otherwise. A call is refused when its error has an HTTPStatus method
 // that reports a 4xx status, such as [ErrNotFound], is a validation error,
 // which reports its field, when the caller canceled it, or when a
 // [RefusedWhen] function says so. Records carry the operation, the kind,
-// the duration and the error, and are written with the call's context, so
+// the duration and the error, shaped by [ErrorValue] if given, and are written with the call's context, so
 // a handler from github.com/luminyra/obs adds the request's attributes.
 func Log(logger *slog.Logger, opts ...LogOption) Middleware {
 	if logger == nil {
@@ -102,7 +116,11 @@ func Log(logger *slog.Logger, opts ...LogOption) Middleware {
 		msg := string(call.Kind) + " succeeded"
 		if err != nil {
 			msg = string(call.Kind) + " failed"
-			attrs = append(attrs, slog.Any("error", err))
+			if cfg.value != nil {
+				attrs = append(attrs, slog.Attr{Key: "error", Value: cfg.value(err)})
+			} else {
+				attrs = append(attrs, slog.Any("error", err))
+			}
 		}
 		logger.LogAttrs(ctx, level, msg, attrs...)
 		return err
