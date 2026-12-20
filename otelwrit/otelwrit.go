@@ -49,7 +49,12 @@ var buckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5,
 //	writ.call.duration  s  histogram, by writ.operation, writ.kind and, for failures, error.type
 //
 // A failed call sets the span's status to Error and records the error.
+// A nil ins returns a nil middleware, which writ skips, for a service
+// whose telemetry is off.
 func Middleware(ins *telemetry.Instruments) writ.Middleware {
+	if ins == nil {
+		return nil
+	}
 	tracer := ins.TracerProvider().Tracer(scope)
 	duration, err := ins.MeterProvider().Meter(scope).Float64Histogram("writ.call.duration", metric.WithUnit("s"),
 		metric.WithDescription("Duration of commands and queries, by operation, kind and error type."),

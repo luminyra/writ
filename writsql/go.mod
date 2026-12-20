@@ -8,7 +8,7 @@ require (
 	github.com/luminyra/dove v0.5.0
 	github.com/luminyra/dove/outbox v0.4.2
 	github.com/luminyra/errs v0.2.0
-	github.com/luminyra/writ v0.3.0
+	github.com/luminyra/writ v0.4.0
 	modernc.org/sqlite v1.64.0
 )
 

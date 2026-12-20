@@ -103,3 +103,13 @@ func TestRefusedInstrument(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+func TestNilInstruments(t *testing.T) {
+	if otelwrit.Middleware(nil) != nil {
+		t.Fatal("a nil Instruments gave a middleware")
+	}
+	q := writ.NewQuery("q", writ.Func[string, string](func(_ context.Context, s string) (string, error) { return s, nil }), otelwrit.Middleware(nil))
+	if out, err := q.Handle(t.Context(), "x"); err != nil || out != "x" {
+		t.Fatal(out, err)
+	}
+}

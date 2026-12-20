@@ -58,47 +58,16 @@ func Commit(db *cask.DB, box *outbox.Outbox, m Mapper, opts ...Option) writ.Midd
 	return CommitTo(db, Outbox(db, box, m, opts...))
 }
 
-// Sink takes the domain events of a command inside the command's
-// transaction, which ctx carries, before it commits. Its writes commit or
-// roll back with the command, and an error rolls the command back. Like
-// the command, it runs again when cask retries the transaction. [Outbox]
-// is a Sink; an application adds its own for an audit log, a queue of
-// webhooks or a second outbox.
-type Sink func(ctx context.Context, events []writ.Event) error
+// Sink is writ.Sink: it takes the domain events of a command inside the
+// command's transaction. [Outbox] is a Sink.
+type Sink = writ.Sink
 
-// CommitTo runs each call of a command in a transaction of tx and, when
-// the command succeeds, hands the events its aggregates recorded to each
-// sink in turn, in the same transaction. Sinks run even when there are no
-// events, so one can also write a row per command; one that only cares
-// about events returns early. A call whose context already carries a
-// transaction of tx joins it.
-//
-// tx is usually a *cask.DB, which [Outbox] needs too. Any [writ.Transactor]
-// will do for sinks of your own, such as a fake store's in unit tests.
+// CommitTo is writ.CommitTo: it runs each call of a command in a
+// transaction of tx and hands the events its aggregates recorded to each
+// sink in it. It is here so that writsql's sinks and the middleware that
+// runs them are found together.
 func CommitTo(tx writ.Transactor, sinks ...Sink) writ.Middleware {
-	if tx == nil || len(sinks) == 0 {
-		panic("writsql: CommitTo needs a transactor and a sink")
-	}
-	for _, s := range sinks {
-		if s == nil {
-			panic("writsql: CommitTo needs non-nil sinks")
-		}
-	}
-	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
-		return tx.Tx(ctx, func(ctx context.Context) error {
-			var c writ.Collector
-			if err := next(writ.Collect(ctx, &c)); err != nil {
-				return err
-			}
-			events := c.Take()
-			for _, s := range sinks {
-				if err := s(ctx, events); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	}
+	return writ.CommitTo(tx, sinks...)
 }
 
 // Option configures [Outbox] and [Commit].
