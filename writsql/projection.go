@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,8 +98,6 @@ type Projection struct {
 	applied chan struct{} // closed and replaced when this process commits a message
 }
 
-var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)?$`)
-
 // NewProjection returns a projection that applies messages to a read
 // model in db with apply. box records the handled messages in db: build it
 // with outbox.New(db.Pool(), ...), and apply its Schema as well as the
@@ -117,8 +114,8 @@ func NewProjection(db *cask.DB, box *outbox.Outbox, cfg ProjectionConfig, apply 
 	if cfg.Table == "" {
 		cfg.Table = "writ_projection"
 	}
-	if !identifier.MatchString(cfg.Table) {
-		return nil, errors.New("writsql: invalid table identifier")
+	if _, _, err := cask.SplitName(cfg.Table, 0); err != nil {
+		return nil, fmt.Errorf("writsql: projection table: %w", err)
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 50 * time.Millisecond
