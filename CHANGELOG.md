@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [writsql 0.5.0] - 2026-12-22
+
+Released as `writsql/v0.5.0`.
+
+### Added
+
+- `writsql`: messages that `Outbox` and `Commit` stage carry the header `writ-pending` (`HeaderPending`) when more messages of the same aggregate version follow, naming their topics. `WithoutHeaders` leaves it out too.
+
+### Fixed
+
+- `writsql`: a `Projection` reaches a version with the last of its messages that its subscription receives, rather than the first, so `Wait` no longer returns while events of the version it waits for are still to be applied. Messages staged by an earlier version, without the new header, complete their version as before.
+
 ## [writsql 0.4.1, otelwrit 0.3.0] - 2026-12-20
 
 Released as `writsql/v0.4.1` and `otelwrit/v0.3.0`.

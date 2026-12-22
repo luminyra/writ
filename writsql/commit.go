@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/dove"
@@ -23,6 +25,10 @@ const (
 	// HeaderVersion is the aggregate's version after the command, in
 	// decimal.
 	HeaderVersion = "writ-version"
+	// HeaderPending lists the topics, separated by spaces, of the messages
+	// staged after this one for the same aggregate and version. The last of
+	// them, like the only message of a version, has no such header.
+	HeaderPending = "writ-pending"
 )
 
 // Mapper turns a domain event into the integration messages that other
@@ -36,7 +42,8 @@ const (
 // [Outbox] fills in what the messages leave empty: the key, which keeps
 // one aggregate's messages in order, is the aggregate ID, the time is the
 // event's, and, unless [WithoutHeaders] is given, the writ-* headers name
-// the event, the aggregate and its version.
+// the event, the aggregate and its version, and what is still to come of
+// that version.
 type Mapper func(ctx context.Context, e writ.Event) ([]dove.Message, error)
 
 // Commit runs each call of a command in a transaction of db, and stages
@@ -146,5 +153,29 @@ func messages(ctx context.Context, m Mapper, events []writ.Event, withHeaders bo
 			out = append(out, msg)
 		}
 	}
+	if withHeaders {
+		markPending(out)
+	}
 	return out, nil
+}
+
+// markPending sets HeaderPending on the messages that others of the same
+// aggregate and version follow, so that a Projection knows when it has
+// applied the whole version.
+func markPending(msgs []dove.Message) {
+	type change struct{ aggregate, version string }
+	later := make(map[change][]string)
+	for _, msg := range slices.Backward(msgs) {
+		c := change{msg.Headers[HeaderAggregate], msg.Headers[HeaderVersion]}
+		if c.aggregate == "" || c.version == "" {
+			continue
+		}
+		topics := later[c]
+		if _, set := msg.Headers[HeaderPending]; !set && len(topics) > 0 {
+			msg.Headers[HeaderPending] = strings.Join(topics, " ")
+		}
+		if !slices.Contains(topics, msg.Topic) {
+			later[c] = append(topics, msg.Topic)
+		}
+	}
 }

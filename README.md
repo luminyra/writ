@@ -259,7 +259,9 @@ event that several topics carry. Commit fills in what a message leaves
 empty. The key is the aggregate ID, which keeps one aggregate's messages
 in order. The time is the event's. The headers `writ-event`,
 `writ-aggregate` and `writ-version` name the event, the aggregate and its
-version. Keep the payload a contract of its own, not your domain struct,
+version. When one change stages several messages of a version, all but the
+last also carry `writ-pending`, the topics of those that follow. Keep the
+payload a contract of its own, not your domain struct,
 once other teams consume it. When the messages leave the service with a
 header contract of their own, pass `writsql.WithoutHeaders()`; projections
 need the headers, so keep them on an outbox that projections read.
@@ -328,6 +330,12 @@ if err := summary.Wait(ctx, orderID, q.MinVersion); errors.Is(err, writsql.ErrBe
 	// model anyway and say it may be stale, or ask the client to retry.
 }
 ```
+
+The position reaches a version once the last of its messages that the
+projection's subscription receives is applied, so `Wait` also holds when one
+command records several events. Give a projection one subscription, with a
+pattern such as `shop.orders.*` if it needs several topics, and `OrderByKey`:
+nothing orders the messages of separate subscriptions.
 
 Apply `summary.Schema()` and `box.Schema()` in a migration. Every
 projection in a database shares the position table, `writ_projection`.

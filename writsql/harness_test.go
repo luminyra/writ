@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -496,6 +498,8 @@ func suite(t *testing.T, open func(t *testing.T) env) {
 		}
 	})
 
+	t.Run("SeveralEventsOfOneVersion", func(t *testing.T) { severalEventsOfOneVersion(t, open) })
+
 	t.Run("WaitForVersion", func(t *testing.T) {
 		e := open(t)
 		p := projection(t, e, func(context.Context, dove.Message) error { return nil })
@@ -553,3 +557,147 @@ func projection(t *testing.T, e env, apply writsql.Apply) *writsql.Projection {
 	}
 	return p
 }
+
+// paySplit records several events in one version, each on a topic of its
+// own but the last two.
+func paySplit(e env) writ.Command[string, int64] {
+	topics := map[string]string{"order.placed": "shop.orders.placed", "order.paid": "shop.orders.paid", "order.shipped": "shop.orders.paid"}
+	m := func(_ context.Context, ev writ.Event) ([]dove.Message, error) {
+		return []dove.Message{{Topic: topics[ev.EventName()]}}, nil
+	}
+	return writ.NewCommand("orders.PaySplit", writ.Func[string, int64](func(ctx context.Context, id string) (int64, error) {
+		// Another aggregate in between has a version of its own.
+		o, other := &Order{Root: writ.NewRoot(id)}, &Order{Root: writ.NewRoot(id + "-gift")}
+		o.set("placed")
+		o.set("paid")
+		o.set("shipped")
+		other.set("placed")
+		if err := (orders{e}).Save(ctx, o); err != nil {
+			return 0, err
+		}
+		return o.Version(), (orders{e}).Save(ctx, other)
+	}), writsql.Commit(e.db, e.box, m))
+}
+
+func severalEventsOfOneVersion(t *testing.T, open func(t *testing.T) env) {
+	e := open(t)
+	version, err := paySplit(e).Handle(t.Context(), "o-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := relay(t, e).wait(t, 4)
+	var pending []string
+	for _, m := range msgs {
+		pending = append(pending, m.Headers[writsql.HeaderPending])
+	}
+	if got := strings.Join(pending, ","); got != "shop.orders.paid,shop.orders.paid,," {
+		t.Fatalf("pending headers %q", got)
+	}
+
+	// steps says, for a subscription, the position after each message of
+	// o-1 that it receives.
+	for _, tc := range []struct {
+		subscription string
+		steps        []int64
+	}{
+		{"", []int64{0, 0, 1}}, // the handler alone
+		{"shop.orders.placed", []int64{1}},
+		{"shop.orders.paid", []int64{-1, 0, 1}},
+		{"shop.*.*", []int64{0, 0, 1}},
+		{"shop.>", []int64{0, 0, 1}},
+		{"shop.orders", []int64{1, 1, 1}},
+		{"shop.orders.placed.eu", []int64{1, 1, 1}},
+	} {
+		t.Run("Subscription="+tc.subscription, func(t *testing.T) {
+			p, err := writsql.NewProjection(e.db, e.box, writsql.ProjectionConfig{
+				Name: "pending." + tc.subscription, Poll: time.Millisecond, MaxWait: 20 * time.Millisecond,
+			}, func(context.Context, dove.Message) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stmt := range p.Schema() {
+				if _, err := e.db.Pool().ExecContext(t.Context(), stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, want := range tc.steps {
+				if want < 0 {
+					continue // on a topic that it does not receive
+				}
+				deliver(t, p, tc.subscription, msgs[i])
+				if v, err := p.Version(t.Context(), "o-1"); err != nil || v != want {
+					t.Fatalf("after message %d: position %d, %v; want %d", i, v, err, want)
+				}
+				if err := p.Wait(t.Context(), "o-1", version); (err == nil) != (want == version) {
+					t.Fatalf("after message %d: Wait = %v", i, err)
+				}
+			}
+			// A version staged before the header existed, and one whose
+			// predecessor never completed, still advance.
+			for v := range int64(2) {
+				old := dove.Message{ID: "old-" + strconv.FormatInt(v, 10), Topic: "shop.orders.placed",
+					Headers: map[string]string{writsql.HeaderAggregate: "o-1", writsql.HeaderVersion: strconv.FormatInt(v+2, 10)}}
+				if v == 0 {
+					old.Headers[writsql.HeaderPending] = "shop.orders.placed shop.orders.paid"
+				}
+				deliver(t, p, tc.subscription, old)
+			}
+			if v, err := p.Version(t.Context(), "o-1"); err != nil || v != 3 {
+				t.Fatal(v, err)
+			}
+		})
+	}
+}
+
+// deliver runs msg through a dove.Consumer subscribed to subscription, or
+// through the handler itself when that is empty.
+func deliver(t *testing.T, p *writsql.Projection, subscription string, msg dove.Message) {
+	t.Helper()
+	if subscription == "" {
+		if err := p.Handler()(t.Context(), msg); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	src := &oneSource{topic: subscription, msg: msg, settled: make(chan error, 1)}
+	c := dove.NewConsumer(src, p.Handler(), dove.ConsumerConfig{})
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-src.settled; err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oneSource is a subscription to topic that delivers msg once.
+type oneSource struct {
+	topic   string
+	msg     dove.Message
+	sent    atomic.Bool
+	settled chan error
+}
+
+func (s *oneSource) Fetch(ctx context.Context, _ int) ([]dove.Delivery, error) {
+	if !s.sent.Swap(true) {
+		return []dove.Delivery{oneDelivery{s}}, nil
+	}
+	<-ctx.Done()
+	return nil, io.ErrClosedPipe
+}
+func (s *oneSource) Describe() dove.SourceInfo { return dove.SourceInfo{Topic: s.topic} }
+func (*oneSource) As(any) bool                 { return false }
+func (*oneSource) Close() error                { return nil }
+
+type oneDelivery struct{ s *oneSource }
+
+func (d oneDelivery) Message() dove.Message     { return d.s.msg }
+func (oneDelivery) Attempt() int                { return 1 }
+func (d oneDelivery) Ack(context.Context) error { d.s.settled <- nil; return nil }
+func (d oneDelivery) Nack(context.Context, time.Duration) error {
+	d.s.settled <- errors.New("not acknowledged")
+	return nil
+}
+func (oneDelivery) As(any) bool { return false }

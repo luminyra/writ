@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,9 +75,16 @@ type ProjectionConfig struct {
 // whose version is older than the aggregate's position is acknowledged
 // without being applied.
 //
+// When a command staged several messages for one version, the position
+// moves with the last of them that the projection's subscription receives,
+// as [HeaderPending] and the topic that dove.FromContext reports tell. A
+// handler called without a dove.Consumer counts messages on every topic. A
+// message without the header completes its version.
+//
 // Consume a projection's topics with dove.OrderByKey, so that the
-// messages of one aggregate are applied in the order they were written.
-// Commit keys every message by its aggregate ID.
+// messages of one aggregate are applied in the order they were written,
+// and with one subscription, such as to "shop.orders.>": nothing orders the
+// messages of separate ones. Commit keys every message by its aggregate ID.
 type Projection struct {
 	name    string
 	db      *cask.DB
@@ -182,7 +191,7 @@ func (p *Projection) handle(ctx context.Context, msg dove.Message, apply Apply) 
 			if version < current {
 				return outbox.CompleteTx(ctx, tx, "")
 			}
-			if version > current {
+			if version > current && completes(ctx, msg) {
 				if _, err := tx.ExecContext(ctx, p.advance, version, p.name, aggregate); err != nil {
 					return err
 				}
@@ -194,6 +203,39 @@ func (p *Projection) handle(ctx context.Context, msg dove.Message, apply Apply) 
 		p.db.AfterCommit(ctx, func(context.Context) { p.notify() })
 		return outbox.CompleteTx(ctx, tx, "")
 	})
+}
+
+// completes reports whether msg is the last message of its version that the
+// projection receives: none of the topics still pending is one that its
+// subscription delivers. Without a known subscription, any may be.
+func completes(ctx context.Context, msg dove.Message) bool {
+	pending := strings.Fields(msg.Headers[HeaderPending])
+	info, _ := dove.FromContext(ctx)
+	if info.Topic == "" {
+		return len(pending) == 0
+	}
+	return !slices.ContainsFunc(pending, func(topic string) bool { return matches(info.Topic, topic) })
+}
+
+// matches reports whether a subscription to pattern receives topic. As in
+// NATS, "*" stands for one segment between dots and a final ">" for one or
+// more; a backend without wildcards subscribes to the topic itself.
+func matches(pattern, topic string) bool {
+	if pattern == topic {
+		return true
+	}
+	want, got := strings.Split(pattern, "."), strings.Split(topic, ".")
+	for i, segment := range want {
+		switch {
+		case i >= len(got):
+			return false
+		case segment == ">" && i == len(want)-1:
+			return true
+		case segment != "*" && segment != got[i]:
+			return false
+		}
+	}
+	return len(want) == len(got)
 }
 
 // messageVersion reads the writ-version header, or zero.
@@ -224,7 +266,7 @@ func (p *Projection) changed() <-chan struct{} {
 }
 
 // Version returns the version of aggregate that the projection has
-// applied, zero when it has applied none.
+// applied in full, zero when it has applied none.
 func (p *Projection) Version(ctx context.Context, aggregate string) (int64, error) {
 	var v int64
 	err := p.db.Conn(ctx).QueryRowContext(ctx, p.read, p.name, aggregate).Scan(&v)
@@ -234,8 +276,8 @@ func (p *Projection) Version(ctx context.Context, aggregate string) (int64, erro
 	return v, err
 }
 
-// Wait returns once the projection has applied version of aggregate, or a
-// later one, so that a query reads the caller's own write. A command
+// Wait returns once the projection has applied every message of version of
+// aggregate, or of a later one, so that a query reads the caller's own write. A command
 // returns the version its aggregate reached, writ.Root.Version after the
 // save, and the client passes it to the query that follows. Wait returns
 // at once for a version of zero or less.
