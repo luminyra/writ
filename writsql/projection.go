@@ -128,21 +128,19 @@ func NewProjection(db *cask.DB, box *outbox.Outbox, cfg ProjectionConfig, apply 
 	}
 	p := &Projection{name: cfg.Name, db: db, cfg: cfg, applied: make(chan struct{})}
 	t := cfg.Table
-	switch db.Dialect().Name() {
-	case cask.Postgres.Name():
-		p.ensure = "INSERT INTO " + t + " (projection, aggregate, version) VALUES ($1, $2, 0) ON CONFLICT (projection, aggregate) DO NOTHING"
-		p.lock = "SELECT version FROM " + t + " WHERE projection = $1 AND aggregate = $2 FOR UPDATE"
-		p.advance = "UPDATE " + t + " SET version = $1 WHERE projection = $2 AND aggregate = $3"
-		p.read = "SELECT version FROM " + t + " WHERE projection = $1 AND aggregate = $2"
-	case cask.SQLite.Name():
-		// SQLite serializes writers, so the row needs no lock.
-		p.ensure = "INSERT INTO " + t + " (projection, aggregate, version) VALUES (?, ?, 0) ON CONFLICT (projection, aggregate) DO NOTHING"
-		p.lock = "SELECT version FROM " + t + " WHERE projection = ? AND aggregate = ?"
-		p.advance = "UPDATE " + t + " SET version = ? WHERE projection = ? AND aggregate = ?"
-		p.read = p.lock
+	d := db.Dialect()
+	lock := ""
+	switch {
+	case d.Is(cask.Postgres):
+		lock = " FOR UPDATE"
+	case d.Is(cask.SQLite): // serializes writers, so the row needs no lock
 	default:
-		return nil, errors.New("writsql: projections support PostgreSQL and SQLite, not " + db.Dialect().Name())
+		return nil, errors.New("writsql: projections support PostgreSQL and SQLite, not " + d.Name())
 	}
+	p.ensure = d.Rebind("INSERT INTO " + t + " (projection, aggregate, version) VALUES (?, ?, 0) ON CONFLICT (projection, aggregate) DO NOTHING")
+	p.read = d.Rebind("SELECT version FROM " + t + " WHERE projection = ? AND aggregate = ?")
+	p.lock = p.read + lock
+	p.advance = d.Rebind("UPDATE " + t + " SET version = ? WHERE projection = ? AND aggregate = ?")
 	dedup := cfg.Dedup
 	dedup.Group = cfg.Name
 	p.handler = dove.Dedup(outbox.DedupStore(box), dedup)(func(ctx context.Context, msg dove.Message) error {
