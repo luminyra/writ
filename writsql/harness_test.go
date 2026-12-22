@@ -550,10 +550,8 @@ func projection(t *testing.T, e env, apply writsql.Apply) *writsql.Projection {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range p.Schema() {
-		if _, err := e.db.Pool().ExecContext(t.Context(), stmt); err != nil {
-			t.Fatal(stmt, err)
-		}
+	if err := p.CreateTables(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	return p
 }
@@ -615,10 +613,8 @@ func severalEventsOfOneVersion(t *testing.T, open func(t *testing.T) env) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, stmt := range p.Schema() {
-				if _, err := e.db.Pool().ExecContext(t.Context(), stmt); err != nil {
-					t.Fatal(err)
-				}
+			if err := p.CreateTables(t.Context()); err != nil {
+				t.Fatal(err)
 			}
 			for i, want := range tc.steps {
 				if want < 0 {

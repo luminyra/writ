@@ -337,7 +337,8 @@ command records several events. Give a projection one subscription, with a
 pattern such as `shop.orders.*` if it needs several topics, and `OrderByKey`:
 nothing orders the messages of separate subscriptions.
 
-Apply `summary.Schema()` and `box.Schema()` in a migration. Every
+Add `summary.Schema()` and `box.Schema()` to your migrations. Where there are
+none, `summary.CreateTables(ctx)` creates the projection's table. Every
 projection in a database shares the position table, `writ_projection`.
 
 ### Find the caller
@@ -441,7 +442,7 @@ consumer lag of a healthy system, not an outage.
 | Caller | `Principal`, `WithPrincipal`, `PrincipalFrom`, `writpass.Principal`, `writpass.FromIdentity` |
 | Errors | `ErrNotFound`, `ErrConflict`, `ErrUnauthenticated`, `ErrForbidden`, `NotFound`, `Conflict`, `KindKey`, `IDKey`, `VersionKey` |
 | Outbox | `writsql.Commit`, `writsql.CommitTo`, `writsql.Sink`, `writsql.Outbox`, `writsql.Option`, `writsql.WithoutHeaders`, `writsql.Mapper`, `HeaderEvent`, `HeaderAggregate`, `HeaderVersion` |
-| Projections | `writsql.NewProjection`, `ProjectionConfig`, `Apply`, `Projection.Handler`, `Projection.Wait`, `Projection.Version`, `Projection.Schema`, `ErrBehind` |
+| Projections | `writsql.NewProjection`, `ProjectionConfig`, `Apply`, `Projection.Handler`, `Projection.Wait`, `Projection.Version`, `Projection.Schema`, `Projection.CreateTables`, `ErrBehind` |
 | Telemetry | `otelwrit.Middleware` |
 | Tests | `writtest.Repo`, `writtest.Recorder`, `Names`, `Find`, `AssertNames` |
 

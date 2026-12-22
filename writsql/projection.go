@@ -100,8 +100,9 @@ type Projection struct {
 
 // NewProjection returns a projection that applies messages to a read
 // model in db with apply. box records the handled messages in db: build it
-// with outbox.New(db.Pool(), ...), and apply its Schema as well as the
-// projection's. PostgreSQL and SQLite are supported.
+// with outbox.New(db.Pool(), ...), and apply its Schema. Create the
+// projection's table with [Projection.CreateTables], or add
+// [Projection.Schema] to your migrations. PostgreSQL and SQLite are supported.
 func NewProjection(db *cask.DB, box *outbox.Outbox, cfg ProjectionConfig, apply Apply) (*Projection, error) {
 	switch {
 	case db == nil || box == nil || apply == nil:
@@ -153,6 +154,18 @@ func (p *Projection) Schema() []string {
 	return []string{"CREATE TABLE IF NOT EXISTS " + p.cfg.Table +
 		" (projection VARCHAR(200) NOT NULL, aggregate VARCHAR(200) NOT NULL, version BIGINT NOT NULL," +
 		" PRIMARY KEY (projection, aggregate))"}
+}
+
+// CreateTables runs the statements of [Projection.Schema], in the
+// transaction in ctx if there is one. Prefer a migration in production:
+// processes that create the table at the same moment can fail on PostgreSQL.
+func (p *Projection) CreateTables(ctx context.Context) error {
+	for _, stmt := range p.Schema() {
+		if _, err := p.db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("writsql: create tables: %w", err)
+		}
+	}
+	return nil
 }
 
 // Name returns the projection's name.

@@ -130,6 +130,10 @@ func TestWaitReadError(t *testing.T) {
 	if err := p.Wait(t.Context(), "o-1", 1); err == nil {
 		t.Fatal("no error")
 	}
+	_ = e.db.Pool().Close()
+	if err := p.CreateTables(t.Context()); err == nil {
+		t.Fatal("created tables on a closed pool")
+	}
 }
 
 // MaxWait bounds a Wait whose context has no deadline.
@@ -139,10 +143,11 @@ func TestWaitMaxWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range p.Schema() {
-		if _, err := e.db.Pool().Exec(stmt); err != nil {
-			t.Fatal(err)
-		}
+	if err := p.CreateTables(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Tx(t.Context(), p.CreateTables); err != nil { // again, in the caller's transaction
+		t.Fatal(err)
 	}
 	err = p.Wait(context.Background(), "o-1", 1)
 	if id, _ := writ.IDKey.From(err); id != "o-1" {
