@@ -6,13 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [writsql 0.6.0] - 2026-12-23
+
+Released as `writsql/v0.6.0`.
+
 ### Added
 
 - `writsql`: `Projection.CreateTables` creates the tables and indexes that do not exist, in the transaction in its context if there is one, for programs that do not add `Schema` to their migrations.
 
 ### Changed
 
-- `writsql` requires the cask release after v0.7.0, for `cask.SplitName`.
+- `writsql` requires cask v0.8.0, for `cask.SplitName`.
 
 ## [writsql 0.5.0] - 2026-12-22
 

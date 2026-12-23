@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/luminyra/cask v0.6.0
+	github.com/luminyra/cask v0.8.0
 	github.com/luminyra/dove v0.5.0
 	github.com/luminyra/dove/outbox v0.4.2
 	github.com/luminyra/errs v0.2.0
