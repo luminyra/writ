@@ -16,4 +16,7 @@
 // outbox.CompleteTx, and the version of the aggregate it reached. A query
 // calls [Projection.Wait] with the version a command returned to read its
 // own write.
+//
+// A [ChangeLog] numbers what a projection changed for whom, so that a client
+// can ask for everything after the last change it has seen.
 package writsql

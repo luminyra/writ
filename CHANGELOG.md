@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `writsql`: `ChangeLog` numbers what changed for whom in a read model, for clients that sync: `Record` and `RecordAll` number the changes in the projection's transaction, under a lock that makes them commit in the order of their numbers, `After` reads what changed for one principal since a number, removals included, and `Follow` gives every change to a function once across replicas, such as to tell connected devices. PostgreSQL and SQLite. The names of its tables can be set, for services that keep such a log already.
+
 ## [writsql 0.6.0] - 2026-12-23
 
 Released as `writsql/v0.6.0`.

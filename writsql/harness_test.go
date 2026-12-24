@@ -227,6 +227,8 @@ func staged(t *testing.T, e env) int {
 
 // suite runs the tests that hold on every supported database.
 func suite(t *testing.T, open func(t *testing.T) env) {
+	t.Run("ChangeLog", func(t *testing.T) { changeLogSuite(t, open) })
+
 	t.Run("CommitStagesEventsWithTheChange", func(t *testing.T) {
 		e := open(t)
 		sent := relay(t, e)

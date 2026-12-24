@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/dove"
@@ -126,4 +127,88 @@ func Example() {
 	// opened at version 1 <nil>
 	// desk.tickets t-1 ticket.opened 1
 	// board rows: 1
+}
+
+// A projection records who sees each change of an order, and the client of a
+// person asks for what came after the last change it has seen.
+func ExampleChangeLog() {
+	ctx := context.Background()
+	dir, _ := os.MkdirTemp("", "writ")
+	defer os.RemoveAll(dir)
+	pool, _ := sql.Open("sqlite", filepath.Join(dir, "shop.db"))
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+	db, _ := cask.New(pool, cask.Config{Dialect: cask.SQLite})
+
+	log, err := writsql.NewChangeLog(db, writsql.ChangeLogConfig{Name: "shop.changes"})
+	if err != nil {
+		panic(err)
+	}
+	if err := log.CreateTables(ctx); err != nil { // or a migration with log.Schema()
+		panic(err)
+	}
+	sync := func(user string, cursor int64) int64 {
+		changes, err := log.After(ctx, user, cursor, 100)
+		if err != nil {
+			panic(err)
+		}
+		for _, c := range changes {
+			if c.Removed {
+				fmt.Println(user, "no longer sees", c.Kind, c.ID)
+			} else {
+				fmt.Println(user, "reads", c.Kind, c.ID) // as it is now
+			}
+			cursor = c.Seq
+		}
+		return cursor
+	}
+
+	// In a projection, ctx carries the transaction that updates the read model.
+	_ = log.Record(ctx, "order", "o-1", nil, []string{"ada", "bob"})
+	_ = log.Record(ctx, "order", "o-2", nil, []string{"ada"})
+	ada, bob := sync("ada", 0), sync("bob", 0)
+
+	// Order o-1 moves from bob to carol.
+	_ = log.Record(ctx, "order", "o-1", []string{"ada", "bob"}, []string{"ada", "carol"})
+	sync("ada", ada)
+	sync("bob", bob)
+	// Output:
+	// ada reads order o-1
+	// ada reads order o-2
+	// bob reads order o-1
+	// ada reads order o-1
+	// bob no longer sees order o-1
+}
+
+// Tell the connected devices of people that they have something to sync, such
+// as every second with tick, and once whatever the number of replicas.
+func ExampleChangeLog_Follow() {
+	ctx := context.Background()
+	dir, _ := os.MkdirTemp("", "writ")
+	defer os.RemoveAll(dir)
+	pool, _ := sql.Open("sqlite", filepath.Join(dir, "shop.db"))
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+	db, _ := cask.New(pool, cask.Config{Dialect: cask.SQLite})
+	log, _ := writsql.NewChangeLog(db, writsql.ChangeLogConfig{Name: "shop.changes"})
+	_ = log.CreateTables(ctx)
+
+	tellDevices := func(ctx context.Context) error {
+		_, err := log.Follow(ctx, "devices", 500, func(_ context.Context, changes []writsql.Change) error {
+			var people []string
+			for _, c := range changes {
+				people = append(people, c.Principal)
+			}
+			slices.Sort(people)
+			fmt.Println("push to", slices.Compact(people)) // devices.Push(...) of pier/sdk
+			return nil
+		})
+		return err
+	}
+	_ = tellDevices(ctx) // the first call starts at the end of the log
+	_ = log.Record(ctx, "order", "o-1", nil, []string{"ada", "bob"})
+	_ = log.Record(ctx, "order", "o-2", nil, []string{"ada"})
+	_ = tellDevices(ctx)
+	_ = tellDevices(ctx)
+	// Output: push to [ada bob]
 }

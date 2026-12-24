@@ -28,7 +28,8 @@ include the caller's own write.
   and a rollback discards them.
 - **Projections you can wait for.** A `writsql.Projection` applies each
   message once and records the version each aggregate reached. `Wait`
-  lets a query read its own write.
+  lets a query read its own write. A `writsql.ChangeLog` tells clients what
+  changed since they last asked.
 - **Small dependencies.** The root module needs the standard library and
   errs. SQL, OpenTelemetry and identity live in their own modules.
 
@@ -341,6 +342,45 @@ Add `summary.Schema()` and `box.Schema()` to your migrations. Where there are
 none, `summary.CreateTables(ctx)` creates the projection's table. Every
 projection in a database shares the position table, `writ_projection`.
 
+### Let clients sync what changed
+
+A client that keeps a copy of what its user sees asks for the changes since
+its last call. `writsql.ChangeLog` is the log behind such a call: one row for
+each person and thing, with the number of its latest change. The projection
+records who saw the thing before and who sees it now, in the transaction that
+updates the read model:
+
+```go
+log, err := writsql.NewChangeLog(db, writsql.ChangeLogConfig{Name: "shop.changes"})
+
+// in the projection's apply function
+err := log.Record(ctx, "order", orderID, before, after) // removed for those only in before
+
+// in the Sync query: read each thing as it is now, or tell that it is removed
+changes, err := log.After(ctx, userID, cursor, 200) // the next cursor is the last Seq
+```
+
+A lock makes the changes commit in the order of their numbers, so a cursor
+never skips one. Without it, a transaction that took number 7 could commit
+after a client has read number 8. The projections that share a log therefore
+write one after the other. A projection that reads who sees a thing before and
+after its update calls `log.Lock(ctx)` first.
+
+`log.Follow` gives the changes for everybody to a function once, whatever the
+number of replicas, such as to push "sync now" to the connected devices. Call
+it from a tick job:
+
+```go
+tick.Job{Name: "push", Schedule: tick.Every(time.Second), Overlap: tick.Skip, Timeout: 30 * time.Second,
+	Run: func(ctx context.Context) error {
+		_, err := log.Follow(ctx, "devices", 500, pushToDevices)
+		return err
+	}}
+```
+
+Add `log.Schema()` to your migrations. The names of the tables and the
+sequence can be set, for a service that has such tables already.
+
 ### Find the caller
 
 `writ.Authenticate(find, required)` puts a `writ.Principal` in the
@@ -426,8 +466,8 @@ as handled with `outbox.CompleteTx`. `Wait` reads the position every
    repository tracks are never published. Use `writ.Raise` for events
    that no aggregate records.
 
-Projections support PostgreSQL and SQLite, like tide. `Commit` works on
-every engine that cask and dove/outbox support. `Wait` polls the
+Projections and change logs support PostgreSQL and SQLite, like tide.
+`Commit` works on every engine that cask and dove/outbox support. `Wait` polls the
 database, so keep `MaxWait` short. It is meant to cover the relay and
 consumer lag of a healthy system, not an outage.
 
@@ -443,6 +483,7 @@ consumer lag of a healthy system, not an outage.
 | Errors | `ErrNotFound`, `ErrConflict`, `ErrUnauthenticated`, `ErrForbidden`, `NotFound`, `Conflict`, `KindKey`, `IDKey`, `VersionKey` |
 | Outbox | `writsql.Commit`, `writsql.CommitTo`, `writsql.Sink`, `writsql.Outbox`, `writsql.Option`, `writsql.WithoutHeaders`, `writsql.Mapper`, `HeaderEvent`, `HeaderAggregate`, `HeaderVersion` |
 | Projections | `writsql.NewProjection`, `ProjectionConfig`, `Apply`, `Projection.Handler`, `Projection.Wait`, `Projection.Version`, `Projection.Schema`, `Projection.CreateTables`, `ErrBehind` |
+| Sync | `writsql.NewChangeLog`, `ChangeLogConfig`, `Change`, `ChangeLog.Record`, `ChangeLog.RecordAll`, `ChangeLog.Lock`, `ChangeLog.After`, `ChangeLog.Follow`, `ChangeLog.Schema`, `ChangeLog.CreateTables` |
 | Telemetry | `otelwrit.Middleware` |
 | Tests | `writtest.Repo`, `writtest.Recorder`, `Names`, `Find`, `AssertNames` |
 
