@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [otelwrit 0.3.1, writpass 0.1.2, writsql 0.7.1] - 2026-12-29
+
+Released as `otelwrit/v0.3.1`, `writpass/v0.1.2`, `writsql/v0.7.1`.
+
+### Dependencies
+
+- [`otelwrit`](https://github.com/luminyra/writ/compare/otelwrit/v0.3.0...otelwrit/v0.3.1) updates its Go module dependencies, including `obs/telemetry v0.11.0`, `writ v0.5.0`.
+- [`writpass`](https://github.com/luminyra/writ/compare/writpass/v0.1.1...writpass/v0.1.2) updates its Go module dependencies, including `seal v0.11.0`, `writ v0.5.0`.
+- [`writsql`](https://github.com/luminyra/writ/compare/writsql/v0.7.0...writsql/v0.7.1) updates its Go module dependencies, including `cask v0.8.1`, `dove v0.6.0`, `dove/outbox v0.6.0`, `writ v0.5.0`.
+
 ## [writsql 0.7.0] - 2026-12-24
 
 Released as `writsql/v0.7.0`.
