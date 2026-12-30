@@ -5,7 +5,7 @@
 // itself does not depend on seal.
 //
 // Verify the request in the transport, with a pass.Verifier, a ward
-// Verifier from github.com/luminyra/ward/sdk or any seal verifier, then
+// Verifier from github.com/luminyra/ward/sdk/go or any seal verifier, then
 // let writ find the principal:
 //
 //	mux.Handle("/", verifier.HTTP(api))

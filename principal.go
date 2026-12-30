@@ -68,7 +68,7 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 // Authenticate puts the principal that find returns in the context of
 // each call, unless the context already carries one. find adapts an
 // identity that something else verified, such as
-// github.com/luminyra/ward/sdk's FromContext; returning false leaves the
+// github.com/luminyra/ward/sdk/go's FromContext; returning false leaves the
 // call without a principal. With required, a call without a principal
 // fails with [ErrUnauthenticated] before the handler runs.
 func Authenticate(find func(context.Context) (Principal, bool), required bool) Middleware {
